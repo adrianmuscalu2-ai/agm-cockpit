@@ -769,6 +769,45 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       await tx.authorityAuditJournal.create({ data: { companyId, eventId: randomUUID(), eventType: 'SECONDARY_VALIDATION_COMPLETED', scopeId: 'premium.release', mandateId: secondaryMandate.id, actorType: 'AGENT', actorId: SECONDARY_INSPECTOR_ID, outcome: 'PASS', payloadHash: validationHash, safeMetadata: json(completedMetadata), correlationId: ctx.correlationId, occurredAt: new Date(validationAt.getTime() + 2) } });
       await tx.authorityAuditJournal.create({ data: { companyId, eventId: randomUUID(), eventType: 'CONTROL_COVERAGE_RESTORED', scopeId: 'premium.release', mandateId: secondaryMandate.id, actorType: 'SYSTEM', actorId: 'agm.inspector-failover-controller', outcome: 'PASS', payloadHash: validationHash, safeMetadata: json({ runId, activeValidator: SECONDARY_INSPECTOR_ID, uncoveredZones: 0 }), correlationId: ctx.correlationId, occurredAt: new Date(validationAt.getTime() + 3) } });
     });
+    const latestRecovery = await this.prisma.recoveryExecution.findFirst({
+      where: { companyId },
+      orderBy: { startedAt: 'desc' },
+      select: { status: true, completedAt: true, result: true },
+    });
+    if (!latestRecovery || latestRecovery.status !== 'COMPLETED' || !latestRecovery.completedAt || !isVerifiedRecovery(latestRecovery.result)) {
+      const recoveryMandate = allMandates.find((mandate) => mandate.agentId === 'premium.recovery-executor');
+      const recoveryRunbook = await this.prisma.recoveryRunbook.findFirst({
+        where: { companyId, runbookKey: 'premium.telemetry.refresh', version: 1, status: 'APPROVED' },
+      });
+      if (recoveryMandate && recoveryRunbook) {
+        const recoveryDecision = await this.createDecision({
+          decisionKey: `recovery-telemetry-refresh:${runId}`,
+          mandateId: recoveryMandate.id,
+          actionType: 'recovery.runbook.execute',
+          proposalRef: `inspector-failover:${runId}`,
+          subjectType: 'telemetry',
+          subjectId: 'premium.runtime',
+          decision: { approved: true, action: 'telemetry.refresh', boundedByRunbook: true },
+        }, ctx);
+        const recoveryLease = await this.issueLease({
+          leaseKey: `recovery-telemetry-refresh:${runId}`,
+          requestId: `recovery-telemetry-refresh:${runId}`,
+          mandateId: recoveryMandate.id,
+          decisionId: recoveryDecision.id,
+          providerId: 'agm-runtime-secondary',
+          ttlSeconds: 300,
+        }, ctx);
+        await this.executeRecovery({
+          executionKey: `recovery-telemetry-refresh:${runId}`,
+          runbookId: recoveryRunbook.id,
+          mandateId: recoveryMandate.id,
+          decisionId: recoveryDecision.id,
+          authorityLeaseId: recoveryLease.id,
+          fencingToken: recoveryLease.fencingToken,
+          actions: ['telemetry.refresh'],
+        }, ctx);
+      }
+    }
     const domainDutyResults = await this.executeDomainReadDuties(ctx, secondaryMandate.id, runId);
     const fleetDutyResults = await this.operationalDuties.execute(ctx, allMandates, runId);
     const inspection = await this.inspectOperationalCapabilities(ctx);
