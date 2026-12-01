@@ -721,6 +721,10 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
   async executeInspectorFailoverExercise(companyId: string, machineId: string) {
     const ctx: RequestContext = { companyId, userId: '00000000-0000-0000-0000-000000000001', roles: ['PRODUCT_OWNER'], requestId: randomUUID(), correlationId: randomUUID() };
     await this.ensureFoundation(ctx);
+    await this.prisma.authorityLease.updateMany({
+      where: { companyId, state: 'ACTIVE', expiresAt: { lte: new Date() } },
+      data: { state: 'EXPIRED', revokedAt: new Date(), version: { increment: 1 } },
+    });
     const issuedAt = new Date();
     const expiresAt = new Date(issuedAt.getTime() + ACCOUNTABILITY_MANDATE_TTL_MS);
     const inspectionReadSet = ['registry.read', 'telemetry.read', 'evidence.read'];
@@ -806,6 +810,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
           fencingToken: recoveryLease.fencingToken,
           actions: ['telemetry.refresh'],
         }, ctx);
+        await this.revokeLease(recoveryLease.id, 'bounded recovery continuity exercise completed', ctx);
       }
     }
     const domainDutyResults = await this.executeDomainReadDuties(ctx, secondaryMandate.id, runId);
