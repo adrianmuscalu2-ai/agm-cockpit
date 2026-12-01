@@ -81,11 +81,15 @@ export function bindCarMoverRuntime() {
   }
 
   async function loadOffers() {
-    if (!offersRoot) return;
+    if (!offersRoot) return true;
     try {
       const offers = await carMoverClient.offers();
       offersRoot.innerHTML = offers.length ? offers.map((offer) => `<article class="car-mover-offer"><header><strong>${esc(offer.platformName)}</strong><span>${esc(offer.status)} · scor ${esc(offer.score)}/100</span></header><p>${esc(offer.pickupLabel ?? '—')} → ${esc(offer.destinationLabel ?? '—')}</p><dl><dt>Vehicul</dt><dd>${esc(offer.vehicleDescription ?? 'NECONFIRMAT')}</dd><dt>Ofertă</dt><dd>${esc(offer.offeredAmount ?? '—')} ${esc(offer.currencyCode ?? '')}</dd><dt>Distanță</dt><dd>${esc(offer.estimatedKm ?? '—')} km</dd><dt>Încredere extragere</dt><dd>${esc(offer.extractionConfidence)}%</dd></dl><p>${esc(offer.analysis?.reason ?? 'Necesită verificare umană.')}</p>${offer.status === 'NEW' ? `<div><button type="button" data-review-offer="${offer.id}" data-offer-status="REVIEWED">Marchează verificată</button><button type="button" data-review-offer="${offer.id}" data-offer-status="DISMISSED">Respinge</button></div>` : ''}</article>`).join('') : '<p>Nu există oferte care îndeplinesc criteriile minime.</p>';
-    } catch (error) { offersRoot.textContent = error instanceof Error ? error.message : 'Ofertele nu au putut fi încărcate.'; }
+      return true;
+    } catch (error) {
+      offersRoot.textContent = error instanceof Error ? error.message : 'Ofertele nu au putut fi încărcate.';
+      return false;
+    }
   }
 
   async function loadProviderStatus() {
@@ -97,7 +101,7 @@ export function bindCarMoverRuntime() {
   }
 
   async function loadPlanning() {
-    if (!planningRoot || !copilotRoot) return;
+    if (!planningRoot || !copilotRoot) return true;
     try {
       const [items, copilot] = await Promise.all([carMoverClient.planning(), carMoverClient.copilot()]);
       const latest = new Map<string, (typeof items)[number]>();
@@ -111,9 +115,11 @@ export function bindCarMoverRuntime() {
         return `<article class="car-mover-variant" data-state="${esc(item.verdict.classification)}"><header><strong>Varianta ${index + 1}</strong><span>${esc(item.verdict.classification)} · ${esc(item.verdict.confidence)}%</span></header><p>${Array.isArray(item.chain.opportunityIds) ? item.chain.opportunityIds.length : 0} curse · versiunea ${esc(item.chain.version)}</p><dl><dt>Profit estimat</dt><dd>${esc(metrics.estimatedGrossProfit)} EUR</dd><dt>Profit / km</dt><dd>${esc(metrics.estimatedProfitPerKm)} EUR</dd><dt>Profit / oră</dt><dd>${esc(metrics.estimatedProfitPerHour)} EUR</dd><dt>Km goi</dt><dd>${esc(metrics.emptyKm)} km</dd><dt>Față de casă</dt><dd>${esc(metrics.finalHomeDistanceKm)} km</dd></dl>${stale ? '<p>Date STALE: recalcularea este necesară înainte de acceptare.</p>' : ''}${decided ? `<p><strong>Decizie: ${esc(decided.decision)}</strong></p>` : `<div class="car-mover-variant-actions"><button type="button" data-opportunity-decision="ACCEPT" data-verdict-id="${item.verdict.id}" ${stale || item.verdict.classification === 'REJECT' ? 'disabled' : ''}>Acceptă și creează Job File</button><button type="button" data-opportunity-decision="REJECT" data-verdict-id="${item.verdict.id}">Refuză</button></div>`}</article>`;
       }).join('')}</div>` : '<p>Nu există încă variante calculate. Fluxul manual Car Mover rămâne disponibil.</p>';
       renderLiveMobility(items);
+      return true;
     } catch (error) {
       planningRoot.textContent = error instanceof Error ? error.message : 'Planning nu este disponibil.';
       copilotRoot.textContent = 'Opportunity Intelligence este un accelerator, nu un blocaj operațional.';
+      return false;
     }
   }
 
@@ -181,7 +187,28 @@ export function bindCarMoverRuntime() {
 
   root.querySelector('[data-car-mover-refresh]')?.addEventListener('click', () => void loadJobs());
   root.querySelector('[data-opportunity-refresh]')?.addEventListener('click', () => void loadPlanning());
-  root.querySelector('[data-car-mover-analyze]')?.addEventListener('click', async () => { try { const result = await carMoverClient.analyzeOffers(); if (status) status.textContent = `${result.sync.ingested} mesaje Gmail sincronizate · ${result.created} oportunități noi din ${result.scanned} mesaje.`; await loadOffers(); } catch (error) { reportError(error); } });
+  const analyzeButton = root.querySelector<HTMLButtonElement>('[data-car-mover-analyze]');
+  analyzeButton?.addEventListener('click', async () => {
+    if (analyzeButton.disabled) return;
+    analyzeButton.disabled = true;
+    analyzeButton.setAttribute('aria-busy', 'true');
+    if (status) status.textContent = 'Se sincronizează Gmail și se extrag ofertele…';
+    let outcome: string;
+    try {
+      const result = await carMoverClient.analyzeOffers();
+      outcome = `${result.sync.ingested} mesaje Gmail sincronizate · ${result.created} oferte noi din ${result.scanned} mesaje · ${result.intake.ingested} oportunități importate · ${result.duplicates} oferte duplicate. Calcularea variantelor necesită analiza autorizată a rutelor și costurilor.`;
+    } catch (error) {
+      outcome = error instanceof Error ? error.message : x(language, 'error');
+    }
+    try {
+      const refreshed = await Promise.all([loadOffers(), loadPlanning()]);
+      if (status) status.textContent = outcome + (refreshed.every(Boolean) ? '' : ' Actualizarea rezultatelor afișate este incompletă.');
+      await loadProviderStatus();
+    } finally {
+      analyzeButton.disabled = false;
+      analyzeButton.removeAttribute('aria-busy');
+    }
+  });
   offersRoot?.addEventListener('click', async (event) => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-review-offer]'); if (!button?.dataset.reviewOffer) return; try { await carMoverClient.reviewOffer(button.dataset.reviewOffer,{status:button.dataset.offerStatus}); await loadOffers(); } catch (error) { reportError(error); } });
   planningRoot?.addEventListener('click', async (event) => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-opportunity-decision]'); const verdictId = button?.dataset.verdictId; const decision = button?.dataset.opportunityDecision as 'ACCEPT'|'REJECT'|undefined; if (!button || !verdictId || !decision) return; if (decision === 'ACCEPT' && !window.confirm('Confirmați decizia umană? Job File va fi creat numai după această confirmare.')) return; button.disabled = true; try { const result = await carMoverClient.decide(verdictId,{decisionKey:crypto.randomUUID(),decision,reason:'Decizie explicită din Car Mover Planning'}); if (status) status.textContent = decision === 'ACCEPT' ? `${result.jobLinks.length} Job File creat(e).` : 'Varianta a fost refuzată.'; await loadPlanning(); } catch (error) { button.disabled = false; reportError(error); } });
   incidentRoot?.addEventListener('click', async (event) => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-resolve-incident]'); if (!button?.dataset.resolveIncident) return; try { await carMoverClient.resolveIncident(button.dataset.resolveIncident,{resolutionNotes:'Rezolvare confirmată explicit din Car Mover Completion.'}); await loadIncidents(); } catch (error) { reportError(error); } });

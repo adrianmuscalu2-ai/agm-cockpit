@@ -19,7 +19,7 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
     if (contactName) return resolved('DIAL', 'CONTACT_NAME_RESOLUTION_REQUIRED', 'REQUEST', { contactName });
   }
   if (/\b(citeste l|read it|lies es|lecture|leggilo|leelo)\b/.test(value)) {
-    return context?.answerText ? resolved('READ_CONTEXT', 'ACTIVE_CONTEXT_AVAILABLE', 'ACTIVE_GMAIL_CONTEXT', { contextText: context.answerText }) : unresolved('CLARIFICATION_REQUIRED', 'ACTIVE_CONTEXT_REQUIRED');
+    return context?.answerText ? resolved('READ_CONTEXT', 'ACTIVE_CONTEXT_AVAILABLE', 'ACTIVE_GMAIL_CONTEXT', { contextText: context.answerText, expiresAtEpochMs: context.expiresAtEpochMs }) : unresolved('CLARIFICATION_REQUIRED', 'ACTIVE_CONTEXT_REQUIRED');
   }
   if (openingDestination || /\b(navigheaza|navigare|du[ -]ma|condu[ -]ma|mergi|route|navigate|navigation|fahr|navigiere|itineraire)\b/.test(value)) {
     const requested = cleanNavigationDestination(openingDestination ? openingDestination[1] ?? '' : extractNavigationDestination(raw));
@@ -28,6 +28,7 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
     const destination = contextualReference || !requested ? context?.destinations[0] : requested;
     const payload: AndroidActionPayload = {};
     if (destination) payload.value = destination;
+    if (contextualReference || !requested) payload.expiresAtEpochMs = context?.expiresAtEpochMs;
     const navigationApp = requestedNavigationApp(value);
     if (navigationApp) payload.navigationApp = navigationApp;
     return destination
@@ -66,23 +67,24 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
     const contactName = extractContactName(raw);
     if (contactName) return resolved('DIAL', 'CONTACT_NAME_RESOLUTION_REQUIRED', 'REQUEST', { contactName });
     const contextualPhone = context?.phoneNumbers[0];
-    return contextualPhone ? resolved('DIAL', 'PHONE_RESOLVED', 'ACTIVE_GMAIL_CONTEXT', { value: contextualPhone }) : unresolved('CLARIFICATION_REQUIRED', 'PHONE_OR_CONTACT_REQUIRED');
+    return contextualPhone ? resolved('DIAL', 'PHONE_RESOLVED', 'ACTIVE_GMAIL_CONTEXT', { value: contextualPhone, expiresAtEpochMs: context?.expiresAtEpochMs }) : unresolved('CLARIFICATION_REQUIRED', 'PHONE_OR_CONTACT_REQUIRED');
   }
   if (/\b(raspunde|reply|antworte|antworten)\b/.test(value)) {
     if (!context?.senderEmail) return unresolved('CLARIFICATION_REQUIRED', 'EMAIL_CONTEXT_REQUIRED');
     const body = directValue(raw, /(?:r[ăa]spunde(?:\s+c[ăa])?|reply(?:\s+that)?|antworte(?:\s+dass)?)\s+/i);
     if (!body) return unresolved('CLARIFICATION_REQUIRED', 'REPLY_TEXT_REQUIRED');
-    return resolved('EMAIL_DRAFT', 'EMAIL_DRAFT_PREPARED_NO_SEND', 'ACTIVE_GMAIL_CONTEXT', { value: context.senderEmail, contextText: body, subject: replySubject(context.subject) });
+    return resolved('EMAIL_DRAFT', 'EMAIL_DRAFT_PREPARED_NO_SEND', 'ACTIVE_GMAIL_CONTEXT', { value: context.senderEmail, contextText: body, subject: replySubject(context.subject), expiresAtEpochMs: context.expiresAtEpochMs });
   }
   if (/\b(calendar|calendarul|kalender|adauga.*calendar|add.*calendar)\b/.test(value)) {
     const dateTime = context?.dateTimes[0];
     const parsedRequest = parseNaturalDateTime(raw);
+    const usesGmailDate = parsedRequest === undefined && Boolean(dateTime);
     const epoch = parsedRequest ?? (dateTime ? Date.parse(dateTime) : Number.NaN);
-    return resolved('CALENDAR', 'CALENDAR_INSERT_UI_ONLY', context && dateTime ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', { value: context?.subject || raw, startEpochMs: Number.isFinite(epoch) ? epoch : undefined });
+    return resolved('CALENDAR', 'CALENDAR_INSERT_UI_ONLY', usesGmailDate ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', { value: usesGmailDate ? context?.subject || raw : raw, startEpochMs: Number.isFinite(epoch) ? epoch : undefined, ...(usesGmailDate ? { expiresAtEpochMs: context?.expiresAtEpochMs } : {}) });
   }
   if (/\b(distribuie|partajeaza|share|teilen)\b/.test(value)) {
     const shareText = context?.shareText || directValue(raw, /(?:distribuie|partajeaz[ăa]|share|teilen)\s+/i);
-    return shareText ? resolved('SHARE', 'ANDROID_CHOOSER_REQUIRED', context?.shareText ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', { value: shareText, contextText: shareText, mimeType: 'text/plain' }) : unresolved('CLARIFICATION_REQUIRED', 'SHARE_PAYLOAD_REQUIRED');
+    return shareText ? resolved('SHARE', 'ANDROID_CHOOSER_REQUIRED', context?.shareText ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', { value: shareText, contextText: shareText, mimeType: 'text/plain', ...(context?.shareText ? { expiresAtEpochMs: context.expiresAtEpochMs } : {}) }) : unresolved('CLARIFICATION_REQUIRED', 'SHARE_PAYLOAD_REQUIRED');
   }
   if (/\b(sterge|delete|remove|wifi|bluetooth|setari sistem|system settings|instaleaza|uninstall)\b/.test(value)) return unresolved('UNSUPPORTED', 'ACTION_NOT_ALLOWLISTED');
   if (/\b(?:deschide|porneste|open|launch|offne|starte)\b.*\b(?:asistent|asistentul|assistant|assistent)\b/.test(value)) return resolved('ASSISTANT', 'GENERAL_ASSISTANT_HANDOFF', 'GENERAL_HANDOFF');
@@ -95,7 +97,7 @@ export function routeRetrievedAndroidAction(text: string, context: ActiveDriverC
   if (!openRetrievedDestination) return null;
   const destination = context.destinations[0];
   const navigationApp = requestedNavigationApp(value);
-  return destination ? resolved('NAVIGATION', 'GMAIL_DESTINATION_RESOLVED', 'ACTIVE_GMAIL_CONTEXT', { value: destination, ...(navigationApp ? { navigationApp } : {}) }) : unresolved('CLARIFICATION_REQUIRED', 'GMAIL_DESTINATION_NOT_FOUND');
+  return destination ? resolved('NAVIGATION', 'GMAIL_DESTINATION_RESOLVED', 'ACTIVE_GMAIL_CONTEXT', { value: destination, expiresAtEpochMs: context.expiresAtEpochMs, ...(navigationApp ? { navigationApp } : {}) }) : unresolved('CLARIFICATION_REQUIRED', 'GMAIL_DESTINATION_NOT_FOUND');
 }
 
 export function parseNaturalDateTime(text: string, now = new Date()): number | undefined {

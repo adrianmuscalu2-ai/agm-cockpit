@@ -53,6 +53,9 @@ RUN corepack enable \
 WORKDIR /app
 
 COPY --from=build /app /app
+COPY --chown=node:node deploy/production/dsar-foundation/verify-foundation.mjs /app/apps/api/dsar-foundation/verify-foundation.mjs
+
+RUN node --check /app/apps/api/dsar-foundation/verify-foundation.mjs
 
 USER node
 

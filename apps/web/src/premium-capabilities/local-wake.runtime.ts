@@ -17,7 +17,7 @@ export function bindLocalWakeControls(root: HTMLElement, language: string) {
     <button type="button" data-wake-arm>${ro ? 'Activează Hei, AGMA' : 'Enable Hey, AGMA'}</button>
     <button type="button" data-wake-stop>${ro ? 'Oprește activarea vocală' : 'Stop voice activation'}</button>
     <p role="status" aria-live="polite" data-wake-status></p></div>`;
-  root.append(section);
+  (root.querySelector<HTMLElement>('[data-agma-home]') ?? root).append(section);
   const status = section.querySelector<HTMLElement>('[data-wake-status]')!;
   let disposed = false;
   let busy = false;

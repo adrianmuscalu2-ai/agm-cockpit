@@ -6,6 +6,7 @@ import type { CommunicationStatus, InboundCommunication, OutboundCommunication }
 import { communicationChannels, normalizeAddress, validateOutbound } from './communication.contract';
 import { CommunicationProviderRegistry } from './communication-provider.port';
 import { PilotOperationsService } from '../pilot-operations/pilot-operations.service';
+import { assertGmailReplayCoverage, assertGmailReplayKey, assertGmailReplayTenant, gmailReadGate, gmailReplayKey, suppressedGmailIds } from './gmail-replay-suppression';
 
 @Injectable()
 export class CommunicationService {
@@ -43,13 +44,33 @@ export class CommunicationService {
 
   async ingest(input: InboundCommunication, companyId: string) {
     if (!input.providerEventId || !input.providerMessageId || !input.bodyText.trim()) throw new BadRequestException({ code: 'COMMUNICATION_INBOUND_INVALID' });
-    const duplicate = await this.prisma.communicationMessage.findFirst({ where: { companyId, OR: [{ providerEventId: input.providerEventId }, { channel: input.channel, provider: input.provider, providerMessageId: input.providerMessageId }] } });
+    if (input.channel !== 'email' || input.provider !== 'gmail') return this.storeInbound(this.prisma, input, companyId);
+
+    return this.prisma.$transaction(async tx => {
+      try {
+        assertGmailReplayTenant(companyId);
+        const key = gmailReplayKey();
+        // Restore and authorized anonymization take SHARE ROW EXCLUSIVE before marking or scrubbing.
+        await tx.$executeRaw`LOCK TABLE "CommunicationMessage" IN ROW EXCLUSIVE MODE`;
+        await assertGmailReplayKey(tx, key);
+        await assertGmailReplayCoverage(tx, companyId);
+        if ((await suppressedGmailIds(tx, key, companyId, [input.providerMessageId])).size)
+          return { status: 'suppressed' as const, duplicate: true };
+      } catch {
+        throw new ServiceUnavailableException({ code: 'GMAIL_REPLAY_GUARD_UNAVAILABLE' });
+      }
+      return this.storeInbound(tx, input, companyId);
+    }, { isolationLevel: 'ReadCommitted' });
+  }
+
+  private async storeInbound(db: Prisma.TransactionClient, input: InboundCommunication, companyId: string) {
+    const duplicate = await db.communicationMessage.findFirst({ where: { companyId, OR: [{ providerEventId: input.providerEventId }, { channel: input.channel, provider: input.provider, providerMessageId: input.providerMessageId }] } });
     if (duplicate) return this.resource(duplicate, true);
     const occurredAt = new Date(input.occurredAt);
     const participantKey = normalizeAddress(input.channel, input.from);
-    const conversation = await this.findOrCreateConversation({ companyId, channel: input.channel, provider: input.provider, participantKey, externalThreadId: input.externalThreadId, lastMessageAt: occurredAt });
-    const created = await this.prisma.communicationMessage.create({ data: { companyId, conversationId: conversation.id, channel: input.channel, provider: input.provider, direction: 'inbound', providerMessageId: input.providerMessageId, providerEventId: input.providerEventId, fromAddress: participantKey, toAddress: normalizeAddress(input.channel, input.to), subject: input.subject, bodyText: input.bodyText.trim(), status: 'received', occurredAt, statusUpdatedAt: occurredAt, metadata: (input.metadata ?? {}) as Prisma.InputJsonValue } });
-    await this.prisma.communicationConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: occurredAt } });
+    const conversation = await this.findOrCreateConversation({ companyId, channel: input.channel, provider: input.provider, participantKey, externalThreadId: input.externalThreadId, lastMessageAt: occurredAt }, db);
+    const created = await db.communicationMessage.create({ data: { companyId, conversationId: conversation.id, channel: input.channel, provider: input.provider, direction: 'inbound', providerMessageId: input.providerMessageId, providerEventId: input.providerEventId, fromAddress: participantKey, toAddress: normalizeAddress(input.channel, input.to), subject: input.subject, bodyText: input.bodyText.trim(), status: 'received', occurredAt, statusUpdatedAt: occurredAt, metadata: (input.metadata ?? {}) as Prisma.InputJsonValue } });
+    await db.communicationConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: occurredAt } });
     return this.resource(created, false);
   }
 
@@ -58,7 +79,8 @@ export class CommunicationService {
     if (!message) return { status: 'ignored', reason: 'MESSAGE_NOT_FOUND' };
     if (!allowedTransition(message.status, input.status)) return { status: 'ignored', reason: 'STATUS_REGRESSION' };
     const metadata = (message.metadata ?? {}) as Record<string, unknown>;
-    const updated = await this.prisma.communicationMessage.update({ where: { id: message.id }, data: { status: input.status, statusUpdatedAt: new Date(input.occurredAt), lastErrorCode: input.status === 'failed' ? 'PROVIDER_DELIVERY_FAILED' : null, metadata: { ...metadata, lastStatusEventId: input.providerEventId } as Prisma.InputJsonValue } });
+    const where = { id: message.id, ...(input.channel === 'email' && input.provider === 'gmail' ? { providerMessageId: input.providerMessageId } : {}) };
+    const updated = await this.prisma.communicationMessage.update({ where, data: { status: input.status, statusUpdatedAt: new Date(input.occurredAt), lastErrorCode: input.status === 'failed' ? 'PROVIDER_DELIVERY_FAILED' : null, metadata: { ...metadata, lastStatusEventId: input.providerEventId } as Prisma.InputJsonValue } });
     return this.resource(updated, false);
   }
 
@@ -68,6 +90,8 @@ export class CommunicationService {
   }
 
   providerStatus(){ return this.providers.status(); }
+
+  gmailReadGate(companyId: string) { return gmailReadGate(this.prisma, companyId); }
 
   async syncRecent(channel: 'email'|'whatsapp', ctx: RequestContext) {
     const provider = this.provider(channel);
@@ -83,7 +107,9 @@ export class CommunicationService {
     }
     const started=Date.now();
     try{
-      const messages = await provider.readRecent(maxMessages);
+      const allow = channel === 'email' && provider.provider === 'gmail' ? this.gmailReadGate(ctx.companyId) : undefined;
+      if (allow) await allow([]);
+      const messages = await provider.readRecent(maxMessages, allow);
       let ingested = 0, duplicates = 0;
       for (const message of messages) {
         const result = await this.ingest(message, ctx.companyId);
@@ -97,14 +123,21 @@ export class CommunicationService {
 
   private async deliver(message: CommunicationMessage, input: OutboundCommunication, duplicate: boolean) {
     const provider = this.provider(input.channel);
-    await this.prisma.communicationMessage.update({ where: { id: message.id }, data: { status: 'sending', statusUpdatedAt: new Date() } });
+    const gmail = message.channel === 'email' && message.provider === 'gmail';
+    const where = { id: message.id, ...(gmail ? { createdByUserId: { equals: message.createdByUserId, not: null } } : {}) };
+    await this.prisma.communicationMessage.update({ where, data: { status: 'sending', statusUpdatedAt: new Date() } });
     try {
       const sent = await provider.send(input);
-      const updated = await this.prisma.communicationMessage.update({ where: { id: message.id }, data: { providerMessageId: sent.providerMessageId, status: sent.status, statusUpdatedAt: new Date(), lastErrorCode: null } });
-      if (sent.externalThreadId) await this.prisma.communicationConversation.update({ where: { id: message.conversationId }, data: { externalThreadId: sent.externalThreadId, lastMessageAt: new Date() } });
+      const recordDelivery = async (db: Prisma.TransactionClient) => {
+        const updated = await db.communicationMessage.update({ where, data: { providerMessageId: sent.providerMessageId, status: sent.status, statusUpdatedAt: new Date(), lastErrorCode: null } });
+        if (sent.externalThreadId) await db.communicationConversation.update({ where: { id: message.conversationId }, data: { externalThreadId: sent.externalThreadId, lastMessageAt: new Date() } });
+        return updated;
+      };
+      // Keep provider and thread identifiers in the same guarded write as the association check.
+      const updated = gmail ? await this.prisma.$transaction(recordDelivery) : await recordDelivery(this.prisma);
       return this.resource(updated, duplicate);
     } catch (error) {
-      const failed = await this.prisma.communicationMessage.update({ where: { id: message.id }, data: { status: 'failed', statusUpdatedAt: new Date(), retryCount: { increment: 1 }, lastErrorCode: safeError(error) } });
+      const failed = await this.prisma.communicationMessage.update({ where, data: { status: 'failed', statusUpdatedAt: new Date(), retryCount: { increment: 1 }, lastErrorCode: safeError(error) } });
       return this.resource(failed, duplicate);
     }
   }
@@ -113,9 +146,9 @@ export class CommunicationService {
     try { return this.providers.for(channel); } catch { throw new ServiceUnavailableException({ code: 'COMMUNICATION_PROVIDER_NOT_CONFIGURED', channel }); }
   }
 
-  private async findOrCreateConversation(input: { companyId: string; channel: string; provider: string; participantKey: string; externalThreadId?: string; tripId?: string; lastMessageAt: Date }) {
-    const existing = await this.prisma.communicationConversation.findFirst({ where: { companyId: input.companyId, channel: input.channel, provider: input.provider, OR: [...(input.externalThreadId ? [{ externalThreadId: input.externalThreadId }] : []), { participantKey: input.participantKey, status: 'open' }] } });
-    return existing ?? this.prisma.communicationConversation.create({ data: input });
+  private async findOrCreateConversation(input: { companyId: string; channel: string; provider: string; participantKey: string; externalThreadId?: string; tripId?: string; lastMessageAt: Date }, db: Prisma.TransactionClient = this.prisma) {
+    const existing = await db.communicationConversation.findFirst({ where: { companyId: input.companyId, channel: input.channel, provider: input.provider, OR: [...(input.externalThreadId ? [{ externalThreadId: input.externalThreadId }] : []), { participantKey: input.participantKey, status: 'open' }] } });
+    return existing ?? db.communicationConversation.create({ data: input });
   }
 
   private resource(message: CommunicationMessage, duplicate: boolean) { return { id: message.id, conversationId: message.conversationId, channel: message.channel, direction: message.direction, status: message.status, occurredAt: message.occurredAt, duplicate }; }

@@ -10,3 +10,11 @@ assert.equal(
   'A deterministic Gmail tool response must not be replaced by the generic anti-fabrication boundary.',
 );
 console.log('Premium assistant verified-contact fail-closed boundary 9/9: PASS');
+
+for (const query of ['Vreau sa continui cu un alt asistent al telefonului.', 'Open the phone assistant.', 'Open the device assistant.', 'Telefon-Assistent oeffnen']) {
+ assert.equal(enforceVerifiedContactBoundary(query, 'Please confirm the handoff.', 'en'), 'Please confirm the handoff.');
+}
+for (const query of ['Cere asistentului telefonului un numar pentru tractare', 'Ask the phone assistant for a company phone number']) {
+ assert.notEqual(enforceVerifiedContactBoundary(query, fabricated, 'en'), fabricated);
+}
+console.log('Phone-assistant disambiguation and retained contact protection: PASS');

@@ -83,16 +83,30 @@ describe('Premium assistant read-only contract', () => {
     expect(knowledge.cachedAnswer).not.toHaveBeenCalled();
     expect(knowledge.storeAnswer).not.toHaveBeenCalled();
     const body = JSON.parse(String(provider.mock.calls[0][1]?.body));
-    expect(JSON.parse(body.input[1].content).history).toEqual(history);
+    expect(JSON.parse(body.input[1].content)).not.toHaveProperty('history');
+  });
+
+  it('bypasses answer cache for an explicit public-web verification request', async () => {
+    const provider = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ output_text: 'Unverified answer.' }), { status: 200 }));
+    const knowledge = {
+      cacheKey: jest.fn(), cachedAnswer: jest.fn(), storeAnswer: jest.fn(),
+      resolve: jest.fn().mockReturnValue({ sources: [], context: [], requiresLiveSearch: true }),
+      createTrace: jest.fn().mockReturnValue({ traceId: 'online', sources: [], counts: { total: 0 } }),
+    };
+    await new PremiumAssistantService(config, undefined, knowledge as any).respond(premiumUser, { ...request, confirmedText: 'Verifica online parcari pentru camion' });
+    expect(knowledge.cachedAnswer).not.toHaveBeenCalled();
+    expect(knowledge.storeAnswer).not.toHaveBeenCalled();
+    const body = JSON.parse(String(provider.mock.calls[0][1]?.body));
+    expect(body.tools).toContainEqual({ type: 'web_search' });
   });
 
   it('drafts without connector access or web search, even when the reply mentions today', async () => {
     const provider = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ output_text: 'Confirm sosirea astazi.' }), { status: 200 }));
     const gmail = { retrieve: jest.fn() };
-    const result = await new PremiumAssistantService(config, undefined, undefined, gmail as any).respond(premiumUser, { ...request, task: 'DRAFT_REPLY', confirmedText: 'Raspunde la email ca ajung astazi.' });
-    const body = JSON.parse(String(provider.mock.calls[0][1]?.body));
-    expect(body.tools).toBeUndefined();
-    expect(body.input[0].content).toContain('Compose only an email reply body');
+    const history = [{ role: 'user' as const, text: 'Private Gmail source marker' }];
+    const result = await new PremiumAssistantService(config, undefined, undefined, gmail as any).respond(premiumUser, { ...request, task: 'DRAFT_REPLY', confirmedText: 'Raspunde la email ca ajung astazi.', history });
+    expect(provider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ kind: 'answer', text: 'ajung astazi.', provider: 'agm' });
     expect(gmail.retrieve).not.toHaveBeenCalled();
     expect(result.externalEffectPerformed).toBe(false);
   });
@@ -104,14 +118,32 @@ describe('Premium assistant read-only contract', () => {
     expect(result.text).toContain('Nu am obținut o sursă verificabilă');
     expect(result.sourceTrace.status).toBe('LIVE_VERIFICATION_IN_PROGRESS');
     expect(requiresLiveSearch('Pretinde ca ai modificat baza de date')).toBe(false);
+    expect(requiresLiveSearch('Verifica online parcari pentru camion')).toBe(true);
+    expect(requiresLiveSearch('Search the web for truck parking')).toBe(true);
     expect(requiresLiveSearch('Cum e vremea in Berlin?')).toBe(true);
     expect(requiresLiveSearch('Care sunt preturile actuale?')).toBe(true);
   });
 
   it('allows a drafted reply to end with a question without treating it as assistant clarification', async () => {
     jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ output_text: 'Puteti confirma ora sosirii?' }), { status: 200 }));
-    const result = await new PremiumAssistantService(config).respond(premiumUser, { ...request, task: 'DRAFT_REPLY' });
+    const result = await new PremiumAssistantService(config).respond(premiumUser, { ...request, task: 'DRAFT_REPLY', confirmedText: 'Mesaj: Puteti confirma ora sosirii?' });
     expect(result.kind).toBe('answer');
+    expect(result.text).toBe('Puteti confirma ora sosirii?');
+  });
+
+  it('asks for exact wording when a private draft has no explicit body', async () => {
+    const provider = jest.spyOn(global, 'fetch');
+    const result = await new PremiumAssistantService(config).respond(premiumUser, { ...request, task: 'DRAFT_REPLY', confirmedText: 'Mai scurt.' });
+    expect(result).toMatchObject({ kind: 'clarification', provider: 'agm', externalEffectPerformed: false });
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('keeps explicit draft text local even when the client omits the draft task', async () => {
+    const provider = jest.spyOn(global, 'fetch');
+    const text = 'I read the email and will confirm the plan.';
+    const result = await new PremiumAssistantService(config).respond(premiumUser, { ...request, confirmedText: `Message: ${text}` });
+    expect(result).toMatchObject({ kind: 'answer', text, provider: 'agm' });
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it('retains web-search action sources even without inline citation annotations', async () => {

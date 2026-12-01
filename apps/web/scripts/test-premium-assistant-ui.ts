@@ -30,7 +30,10 @@ assert.match(css,/\.premium-assistant-view \.premium-module[\s\S]*background:\s*
 assert.match(css,/\.premium-assistant-view \.premium-assistant-mic/);
 assert.doesNotMatch(css,/premium-assistant-sources|data-assistant-sources/, 'User CSS must not expose engineering source trace controls');
 const runtime=readFileSync(new URL('../src/premium-voice-shell/premium-assistant.runtime.ts',import.meta.url),'utf8');
-assert.match(runtime,/agm\.premium\.assistant\.history\.v1/);
+assert.match(runtime,/agm\.premium\.assistant\.history\.v2/);
+assert.doesNotMatch(runtime,/agm\.premium\.assistant\.history\.v1/, 'Legacy history can contain Gmail content');
+assert.match(runtime,/if\(!privateGmail\)recordConversation\(confirmedText,groundedText\)/);
+assert.match(runtime,/answerText=privateGmail\?'':groundedText/);
 assert.match(runtime,/while\(history\.length>20\)history\.shift\(\)/);
 assert.match(runtime,/history:history\.slice\(-20\)/, 'Premium request context must stay bounded while preserving the Phase 2B history resolver window');
 assert.match(runtime,/sessionStorage\.setItem/);
@@ -38,7 +41,8 @@ assert.match(runtime,/async function interruptAndListen\(\)\{const lease=await p
 assert.match(runtime,/\['LISTENING','SPEECH_DETECTED','TRANSCRIBING','UNDERSTANDING','PREPARING','SPEAKING'\]\.includes\(session\.state\(\)\)/);
 assert.match(runtime,/transcript\.addEventListener\('input',\(\)=>void interruptForNewQuestion\(\)\)/, 'Typing a new question must interrupt the old request or playback');
 assert.match(runtime,/session\.markEngineResponse\(result\.timing\)/, 'Premium latency telemetry must separate server and network response time');
-assert.match(runtime,/const spoken=await speak\(groundedText,sequence,turnId\)/, 'Clean user answer must flow directly to TTS');
+assert.match(runtime,/if\(!privateGmail\)\{[^}]*spoken=await speak\(groundedText,sequence,turnId\)/, 'Only ordinary answers flow to platform TTS');
+assert.match(runtime,/speakRuntimeMessage\(prompt,'reply-draft-preview'\)/, 'TTS for draft confirmation must exclude the draft');
 assert.match(runtime,/const speechLanguage=detectMessageLanguage\(text,language\)/, 'TTS must select the language of the spoken answer instead of forcing the UI language');
 assert.match(runtime,/const speechText=normalizeSpeechText\(assistantTextForSpeech\(text\),speechLanguage\)/, 'Visible answer and assistant-name pronunciation text must remain separate');
 assert.match(runtime,/NativeAudio\.speak\(\{text:speechText,language:speechLocale,turnId\}\)/, 'Native TTS must receive the detected answer locale');

@@ -1,3 +1,8 @@
+import {renderSpaceAccess,renderAssistantSpaces} from '../premium-voice-shell/assistant-spaces';
+import { renderAndroidApps } from '../application-access/android-apps.runtime';
+import { renderTransportIntake } from '../application-access/transport-intake.runtime';
+import { renderPersonalPlans } from '../premium-voice-shell/personal-plan.runtime';
+import { renderPersonalCalendar } from '../premium-voice-shell/personal-calendar.runtime';
 import type { BasicLanguageCode } from '../language-registry';
 import { renderPremiumShell } from '../premium-shell';
 import { copilotText as t } from './copilot.i18n';
@@ -11,7 +16,7 @@ export function renderCopilot(l: BasicLanguageCode, e: (value: string) => string
     brandModule: 'home',
     brandAriaLabel: e(t(l, 'back')),
     navigation: `<a href="/" data-module="home" class="premium-back">${e(t(l, 'back'))}</a>`,
-    content: `<main data-premium-copilot data-language="${l}">
+    content: `<main data-premium-copilot data-language="${l}"><div data-agma-home>
       <header class="copilot-intro"><small>AGM PREMIUM</small><h1 id="copilot-title">${e(t(l, 'title'))}</h1><p>${e(t(l, 'subtitle'))}</p></header>
       <section class="copilot-core">
         <h2>${e(t(l, 'prompt'))}</h2>
@@ -28,6 +33,7 @@ export function renderCopilot(l: BasicLanguageCode, e: (value: string) => string
       <section class="premium-module" data-assistant-action-panel hidden><div class="premium-module-content"><p data-assistant-action-summary aria-live="polite"></p><div class="premium-assistant-controls"><button type="button" data-assistant-action-confirm>${e(premiumConversationMessages[l].confirmAction)}</button><button type="button" data-assistant-action-reject>${e(premiumConversationMessages[l].rejectAction)}</button></div></div></section>
       <section data-assistant-history-panel hidden><ol data-assistant-history></ol></section>
       <details class="copilot-diagnostics"><summary>${e(t(l, 'diagnostics'))}</summary><p data-copilot-diagnostic></p></details>
+      ${renderSpaceAccess()}</div>${renderAssistantSpaces({android:renderAndroidApps(l),transport:renderTransportIntake(),calendar:renderPersonalCalendar(l),plans:renderPersonalPlans(l)})}
     </main>`,
     footer: `<span>${e(t(l, 'title'))} · Voice Wave 1</span>`,
   });

@@ -44,7 +44,7 @@ export class PremiumAssistantLibraryService {
   constructor(
     private readonly gmail?: PremiumAssistantGmailService,
     private readonly guardian?: PermissionGuardianService,
-    private readonly translation?: TranslationService,
+    _translation?: TranslationService,
     private readonly now = () => new Date(),
     private readonly archive?: SharedArchiveService,
   ) {}
@@ -54,7 +54,8 @@ export class PremiumAssistantLibraryService {
     const requestId = user.requestId.trim() || fallbackRequestId;
     const correlationId = user.correlationId.trim() || requestId;
     const orchestrators = createDomainOrchestrators();
-    const gmailResolver = new GmailLibraryResolver(this.gmail, this.translation, this.now);
+    // Keep Premium Gmail excerpts inside AGM, including for translation.
+    const gmailResolver = new GmailLibraryResolver(this.gmail, undefined, this.now);
     const historyResolver = new ConversationHistoryLibraryResolver(this.now);
     orchestrators[0].register(historyResolver);
     orchestrators[1].register(gmailResolver);
@@ -94,7 +95,8 @@ export class GmailLibraryResolver implements LibraryResolver {
 
   constructor(
     private readonly gmail?: PremiumAssistantGmailService,
-    private readonly translation?: TranslationService,
+    // Retain the shared constructor signature; Gmail payloads never use this external translator.
+    _translation?: TranslationService,
     private readonly now = () => new Date(),
   ) {}
 
@@ -110,8 +112,8 @@ export class GmailLibraryResolver implements LibraryResolver {
     const key = shortHash(`${input.request.identity.subjectId}:${input.request.query.text}`);
     if (!intent || !this.gmail) return unavailableResult(input.request, 'GMAIL_RESOLVER_NOT_CONFIGURED', key);
     try {
-      const result = await this.gmail.retrieve(input.request.query.text);
-      const answer = await composeGmailAnswerForUser(result, input.request.query.language, this.translation);
+      const result = await this.gmail.retrieve(input.request.query.text, input.request.identity.tenantId);
+      const answer = composeGmailAnswerForUser(result, input.request.query.language);
       const observedAt = this.now().toISOString();
       return {
         status: result.messages.length ? 'FOUND' : 'NO_DATA',

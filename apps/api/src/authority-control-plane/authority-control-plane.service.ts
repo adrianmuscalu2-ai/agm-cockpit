@@ -17,6 +17,7 @@ import { AGENT_ACCOUNTABILITY_CONTRACT, INSPECTOR_FAILOVER_CONTRACT, evaluateAge
 import { OperationalAgentDutyRunner, type OperationalAgentDutyResult } from './operational-agent-duty.runner';
 import { OPERATIONAL_LINGUIST_V1_BASELINE_VERSION } from '@agm/shared';
 import { CHIEF_MONITORING_INSPECTOR_CONTRACT, CHIEF_MONITORING_INSPECTOR_ID, chiefMonitoringInspectorDuty } from './basic-agent-duty.seed';
+import { isVerifiedRecovery, RECOVERY_RESULT_CONTRACT, recoveryOutputHash } from './recovery-result';
 
 const ACTIVE_LEASE_STATES = ['AUTHORIZED', 'ACTIVE', 'DRAINING'];
 const AUTHORITY_ADMIN_ROLES = new Set(['OWNER', 'PRODUCT_OWNER', 'COMPANY_OWNER', 'ADMIN']);
@@ -495,7 +496,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       telemetryPolicy: 'OBSERVE_ONLY_NEVER_COMMAND_OR_BLOCK',
       capabilityGaps: operationalNodes.filter((node) => node.registryPresence === 'MISSING' || node.runtimeMode === 'CAPABILITY_NOT_IMPLEMENTED').map((node) => ({ canonicalId: node.canonicalId, reason: node.reason, requiredAction: node.requiredAction })),
       opportunityIntelligence,
-      recovery: recovery ? { executionId: recovery.id, status: recovery.status, startedAt: recovery.startedAt, completedAt: recovery.completedAt } : { executionId: null, status: 'NO_ACTIVITY', startedAt: null, completedAt: null },
+      recovery: recovery ? { executionId: recovery.id, status: recovery.status === 'COMPLETED' && !isVerifiedRecovery(recovery.result) ? 'UNVERIFIED' : recovery.status, executionVerified: recovery.status === 'COMPLETED' && isVerifiedRecovery(recovery.result), latestAttemptStatus: domainActivity.get('premium.recovery-executor')?.status ?? 'NO_ACTIVITY', startedAt: recovery.startedAt, completedAt: recovery.completedAt } : { executionId: null, status: 'NO_ACTIVITY', executionVerified: false, latestAttemptStatus: domainActivity.get('premium.recovery-executor')?.status ?? 'NO_ACTIVITY', startedAt: null, completedAt: null },
     };
   }
 
@@ -1020,7 +1021,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       this.prisma.authorityDecision.findFirst({ where: { id: dto.decisionId, companyId: ctx.companyId } }),
     ]);
     if (!runbook || !lease || !mandate || !decision) throw new BadRequestException('RECOVERY_AUTHORITY_CHAIN_INCOMPLETE');
-    if (lease.agentId !== 'premium.recovery-executor' || mandate.agentId !== lease.agentId || decision.mandateId !== mandate.id) throw new ForbiddenException('RECOVERY_EXECUTOR_CHAIN_MISMATCH');
+    if (lease.agentId !== 'premium.recovery-executor' || mandate.agentId !== lease.agentId || decision.mandateId !== mandate.id || lease.mandateId !== mandate.id || lease.decisionId !== decision.id) throw new ForbiddenException('RECOVERY_EXECUTOR_CHAIN_MISMATCH');
     await this.validateWrite({ leaseId: lease.id, epoch: lease.epoch, fencingToken: dto.fencingToken, command: 'recovery.runbook.execute', scopeId: runbook.allowedScopeId }, ctx);
     const allowed = stringArray(runbook.allowedActions);
     if (!isRunbookActionSetAllowed(dto.actions, allowed)) {
@@ -1028,9 +1029,61 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       throw new ForbiddenException('RUNBOOK_ACTION_NOT_ALLOWED');
     }
     if (scopesOverlap(runbook.allowedScopeId, 'premium.security.secrets')) throw new ForbiddenException('GUARDIAN_BOUNDARY_PROTECTED');
-    const execution = await this.prisma.recoveryExecution.create({ data: { companyId: ctx.companyId, executionKey: dto.executionKey, runbookId: runbook.id, mandateId: mandate.id, decisionId: decision.id, authorityLeaseId: lease.id, scopeId: runbook.allowedScopeId, fencingToken: dto.fencingToken, requestedActions: json(dto.actions), result: json({ outcome: 'PASS', executedActions: dto.actions, boundedByRunbook: true }), status: 'COMPLETED', executedBy: 'premium.recovery-executor', completedAt: new Date() } });
-    await this.journal(this.prisma, ctx, { eventType: 'RECOVERY_RUNBOOK_COMPLETED', scopeId: execution.scopeId, mandateId: mandate.id, decisionId: decision.id, leaseId: lease.id, outcome: 'PASS', safeMetadata: { executionKey: dto.executionKey, runbookKey: runbook.runbookKey, actions: dto.actions } });
-    return execution;
+    // Only the existing, bounded database-only refresh has an executor. Approval
+    // of an arbitrary action name must never manufacture execution evidence.
+    if (runbook.runbookKey !== 'premium.telemetry.refresh' || runbook.version !== 1
+      || runbook.allowedScopeId !== 'premium.recovery'
+      || hash(runbook.parameterSchema) !== hash({ additionalProperties: false })
+      || hash(runbook.preconditions) !== hash(['valid-authority-chain', 'guardian-boundary-intact'])
+      || dto.actions.length !== 1 || dto.actions[0] !== 'telemetry.refresh') {
+      await this.journal(this.prisma, ctx, { eventType: 'RECOVERY_RUNBOOK_BLOCKED', scopeId: runbook.allowedScopeId, mandateId: mandate.id, decisionId: decision.id, leaseId: lease.id, outcome: 'BLOCKED', reasonCode: 'RECOVERY_EXECUTOR_NOT_IMPLEMENTED', safeMetadata: { executionKey: dto.executionKey } });
+      throw new ConflictException('RECOVERY_EXECUTOR_NOT_IMPLEMENTED');
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(async tx => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'recovery:' + ctx.companyId + ':' + dto.executionKey}, 0))`;
+          const existing = await tx.recoveryExecution.findUnique({ where: { companyId_executionKey: { companyId: ctx.companyId, executionKey: dto.executionKey } } });
+          if (existing) {
+            if (existing.runbookId !== dto.runbookId || existing.mandateId !== dto.mandateId || existing.decisionId !== dto.decisionId
+              || existing.authorityLeaseId !== dto.authorityLeaseId || existing.fencingToken !== dto.fencingToken
+              || JSON.stringify(existing.requestedActions) !== JSON.stringify(dto.actions)) throw new ConflictException('RECOVERY_IDEMPOTENCY_REUSE_MISMATCH');
+            if (existing.status !== 'COMPLETED' || !isVerifiedRecovery(existing.result)) throw new ConflictException('RECOVERY_EXECUTION_NOT_VERIFIED');
+            return existing;
+          }
+          // Recheck the lease inside the same serializable transaction as all
+          // effects. Revocation/expiry cannot be ignored after an earlier check.
+          const currentLease = await tx.authorityLease.findFirst({ where: { id: lease.id, companyId: ctx.companyId } });
+          const boundary = currentLease && evaluateWriteBoundary({ ...currentLease, writeSet: stringArray(currentLease.writeSet) }, { epoch: lease.epoch, fencingToken: dto.fencingToken, command: 'recovery.runbook.execute', scopeId: runbook.allowedScopeId });
+          if (!currentLease || boundary) throw new ForbiddenException(boundary ?? 'LEASE_NOT_FOUND');
+          const [currentMandate, currentDecision] = await Promise.all([
+            tx.authorityMandate.findFirst({ where: { id: mandate.id, companyId: ctx.companyId, status: 'APPROVED' } }),
+            tx.authorityDecision.findFirst({ where: { id: decision.id, companyId: ctx.companyId, status: 'APPROVED' } }),
+          ]);
+          if (!currentMandate || currentMandate.revokedAt || (currentMandate.expiresAt && currentMandate.expiresAt <= new Date())
+            || !currentDecision || currentDecision.mandateId !== currentMandate.id
+            || currentLease.mandateId !== currentMandate.id || currentLease.decisionId !== currentDecision.id) throw new ForbiddenException('RECOVERY_AUTHORITY_NO_LONGER_VALID');
+          const currentRunbook = await tx.recoveryRunbook.findFirst({ where: { id: runbook.id, companyId: ctx.companyId, status: 'APPROVED' } });
+          if (!currentRunbook || hash(currentRunbook) !== hash(runbook)) throw new ConflictException('RECOVERY_RUNBOOK_CHANGED');
+          const execution = await tx.recoveryExecution.create({ data: { companyId: ctx.companyId, executionKey: dto.executionKey, runbookId: runbook.id, mandateId: mandate.id, decisionId: decision.id, authorityLeaseId: lease.id, scopeId: runbook.allowedScopeId, fencingToken: dto.fencingToken, requestedActions: json(dto.actions), status: 'RUNNING', executedBy: 'premium.recovery-executor' } });
+          const expected = await this.recordRuntimeCapabilityProbes(ctx.companyId, tx);
+          const persisted = await tx.componentHeartbeat.findMany({ where: { companyId: ctx.companyId, componentId: { in: expected.map(row => row.componentId) } }, select: { componentId: true, reportedStatus: true, lastSeenAt: true } });
+          const observations = persisted.map(row => ({ componentId: row.componentId, reportedStatus: row.reportedStatus, observedAt: row.lastSeenAt.toISOString() })).sort((a, b) => a.componentId.localeCompare(b.componentId));
+          if (!expected.length || hash(observations) !== hash(expected)) throw new ConflictException('RECOVERY_PERSISTENCE_VERIFICATION_FAILED');
+          const result = { contract: RECOVERY_RESULT_CONTRACT, outcome: 'PASS', action: 'telemetry.refresh', executedActions: dto.actions, boundedByRunbook: true, persistenceVerified: true, observations, outputHash: recoveryOutputHash(observations), limitation: 'Refresh verified; observed DEGRADED components are not repaired by this runbook.' };
+          const completed = await tx.recoveryExecution.update({ where: { id: execution.id }, data: { result: json(result), status: 'COMPLETED', completedAt: new Date() } });
+          await this.journal(tx, ctx, { eventType: 'RECOVERY_RUNBOOK_COMPLETED', scopeId: execution.scopeId, mandateId: mandate.id, decisionId: decision.id, leaseId: lease.id, outcome: 'PASS', safeMetadata: { executionKey: dto.executionKey, runbookKey: runbook.runbookKey, contract: RECOVERY_RESULT_CONTRACT, outputHash: result.outputHash, componentCount: observations.length } });
+          return completed;
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034' && attempt < 2) continue;
+        // The database-only effects and completion journal roll back together.
+        // Never serialize arbitrary database/provider error text into evidence.
+        await this.journal(this.prisma, ctx, { eventType: 'RECOVERY_RUNBOOK_FAILED', scopeId: runbook.allowedScopeId, mandateId: mandate.id, decisionId: decision.id, leaseId: lease.id, outcome: 'FAIL', reasonCode: 'RECOVERY_NOT_COMPLETED', safeMetadata: { executionKey: dto.executionKey, effectsRolledBack: true } });
+        throw error;
+      }
+    }
+    throw new ConflictException('RECOVERY_RETRY_EXHAUSTED');
   }
 
   async assessGate(baselineEvidenceRefs: string[], ctx: RequestContext) {
@@ -1050,7 +1103,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       staleAuthorityRejected: journals.some((event) => event.eventType === 'WRITE_BOUNDARY_REJECTED' && ['STALE_AUTHORITY_STATE', 'STALE_FENCING_TOKEN'].includes(event.reasonCode ?? '')),
       parentChildCollisionRejected: journals.some((event) => event.eventType === 'AUTHORITY_CONFLICT_REJECTED' && event.reasonCode === 'OVERLAPPING_EXECUTIVE_WRITE_AUTHORITY'),
       revocationAndHandoffAuditable: journals.some((event) => event.eventType === 'AUTHORITY_HANDOFF_COMPLETE') && journals.some((event) => event.eventType === 'AUTHORITY_REVOKED'),
-      recoveryExecutorBounded: Boolean(recovery) && journals.some((event) => event.eventType === 'RECOVERY_RUNBOOK_REJECTED' && event.reasonCode === 'RUNBOOK_ACTION_NOT_ALLOWED'),
+      recoveryExecutorBounded: Boolean(recovery && isVerifiedRecovery(recovery.result)) && journals.some((event) => event.eventType === 'RECOVERY_RUNBOOK_REJECTED' && event.reasonCode === 'RUNBOOK_ACTION_NOT_ALLOWED'),
       guardianUnaffected: registry.filter((entry) => entry.kind === 'GUARDIAN').map((entry) => entry.canonicalId).join(',') === 'agm.guardian.secrets' && guardianFailover === 0,
       oneExecutiveAuthority: findLeaseConflicts(active).length === 0,
       dashboardUsesRegistry: registry.length === premiumNetworkSeed.length,
@@ -1091,13 +1144,14 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
   }
 
   private async domainActivity(companyId: string) {
-    const [job, incident, evidence, accounting, archive, recovery] = await Promise.all([
+    const [job, incident, evidence, accounting, archive, recovery, recoveryFailure] = await Promise.all([
       this.prisma.carMoverJob.findFirst({ where: { companyId }, orderBy: { updatedAt: 'desc' }, select: { id: true, currentState: true, updatedAt: true } }),
       this.prisma.incidentReport.findFirst({ where: { companyId }, orderBy: { updatedAt: 'desc' }, select: { id: true, status: true, severity: true, updatedAt: true } }),
       this.prisma.evidenceMetadata.findFirst({ where: { companyId }, orderBy: { createdAt: 'desc' }, select: { id: true, evidenceType: true, createdAt: true } }),
       this.prisma.carMoverFinancialEntry.findFirst({ where: { companyId }, orderBy: { createdAt: 'desc' }, select: { id: true, entryType: true, createdAt: true } }),
       this.prisma.carMoverJob.findFirst({ where: { companyId, currentState: 'ARCHIVED' }, orderBy: { updatedAt: 'desc' }, select: { id: true, currentState: true, updatedAt: true } }),
-      this.prisma.recoveryExecution.findFirst({ where: { companyId }, orderBy: { startedAt: 'desc' }, select: { id: true, status: true, startedAt: true, completedAt: true } }),
+      this.prisma.recoveryExecution.findFirst({ where: { companyId }, orderBy: { startedAt: 'desc' }, select: { id: true, status: true, startedAt: true, completedAt: true, result: true } }),
+      this.prisma.authorityAuditJournal.findFirst({ where: { companyId, eventType: { in: ['RECOVERY_RUNBOOK_FAILED', 'RECOVERY_RUNBOOK_BLOCKED'] } }, orderBy: { occurredAt: 'desc' }, select: { eventId: true, occurredAt: true, reasonCode: true } }),
     ]);
     const activity = new Map<string, DomainActivity>();
     if (job) activity.set('premium.car-mover.job-service', domainSignal(job.id, job.updatedAt, `Job lifecycle ${job.currentState}`));
@@ -1105,12 +1159,13 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
     if (evidence) activity.set('premium.car-mover.evidence-service', domainSignal(evidence.id, evidence.createdAt, `Evidence ${evidence.evidenceType}`));
     if (accounting) activity.set('premium.car-mover.primary-accounting', domainSignal(accounting.id, accounting.createdAt, `Accounting ${accounting.entryType}`));
     if (archive) activity.set('premium.car-mover.archive-retention', domainSignal(archive.id, archive.updatedAt, 'Archived job retained'));
-    if (recovery) activity.set('premium.recovery-executor', domainSignal(recovery.id, recovery.completedAt ?? recovery.startedAt, `Recovery ${recovery.status}`, recovery.status === 'COMPLETED' ? 'PASS' : recovery.status === 'FAILED' ? 'FAIL' : 'DEGRADED'));
+    if (recovery) activity.set('premium.recovery-executor', domainSignal(recovery.id, recovery.completedAt ?? recovery.startedAt, `Recovery ${recovery.status}; execution verified=${isVerifiedRecovery(recovery.result)}`, recovery.status === 'COMPLETED' && isVerifiedRecovery(recovery.result) ? 'PASS' : recovery.status === 'FAILED' ? 'FAIL' : 'DEGRADED'));
+    if (recoveryFailure && (!recovery?.completedAt || recoveryFailure.occurredAt >= recovery.completedAt)) activity.set('premium.recovery-executor', domainSignal(recoveryFailure.eventId, recoveryFailure.occurredAt, recoveryFailure.reasonCode ?? 'RECOVERY_NOT_COMPLETED', 'FAIL'));
     return activity;
   }
 
-  private async recordRuntimeCapabilityProbes(companyId: string) {
-    await this.prisma.$queryRaw`SELECT 1`;
+  private async recordRuntimeCapabilityProbes(companyId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
+    await db.$queryRaw`SELECT 1`;
     const instances = this.discovery.getProviders().map((wrapper) => wrapper.instance as unknown).filter((instance): instance is Record<string, unknown> => Boolean(instance && typeof instance === 'object'));
     const providers = new Map(instances.map((instance) => [instance.constructor.name, instance]));
     const adapterProviders = instances.filter((instance) => typeof instance.category === 'string' && typeof instance.providerId === 'string' && typeof instance.configured === 'function');
@@ -1134,7 +1189,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       const detail = JSON.stringify({ contract: RUNTIME_CAPABILITY_PROBE_VERSION, provider: requirement.provider, methods: requirement.methods, database: 'AVAILABLE', configuredProviders, processUptimeSeconds: Math.floor(process.uptime()) });
       return [{ node, reportedStatus, reason, detail }];
     });
-    await Promise.all(probes.map(({ node, reportedStatus, reason, detail }) => this.prisma.componentHeartbeat.upsert({
+    await Promise.all(probes.map(({ node, reportedStatus, reason, detail }) => db.componentHeartbeat.upsert({
       where: { companyId_componentId: { companyId, componentId: node.canonicalId } },
       create: { companyId, componentId: node.canonicalId, reportedStatus, lastSeenAt: now, lastSuccessAt: reportedStatus === 'ONLINE' ? now : null, lastFailureAt: reportedStatus === 'DEGRADED' ? now : null, lastFailureReason: reportedStatus === 'DEGRADED' ? reason : null, lastDetail: detail },
       update: {
@@ -1147,6 +1202,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
         ...(reportedStatus === 'ONLINE' ? { lastSuccessAt: now, lastFailureReason: null } : { lastFailureAt: now, lastFailureReason: reason }),
       },
     })));
+    return probes.map(({ node, reportedStatus }) => ({ componentId: node.canonicalId, reportedStatus, observedAt: now.toISOString() })).sort((a, b) => a.componentId.localeCompare(b.componentId));
   }
 
   private async reconcileOperationalIncidents(

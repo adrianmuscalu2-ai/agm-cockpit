@@ -18,6 +18,9 @@ const refusal: Record<BasicLanguageCode,string> = {
 
 export function enforceVerifiedContactBoundary(query:string,response:string,language:BasicLanguageCode,options:{trustedToolResponse?:boolean}={}){
   if(options.trustedToolResponse)return response;
-  if(!contactRequest.test(query))return response;
+  // A phone-assistant reference is a device request, not contact data.
+  // Continue checking the remainder for unverified contact requests.
+  const contactQuery=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\b(?:asistent(?:ul)?\s+(?:al\s+)?telefonului|(?:phone|device)\s+assistant|telefon[ -]?assistent(?:en)?)\b/gi,'');
+  if(!contactRequest.test(contactQuery))return response;
   return refusal[language];
 }

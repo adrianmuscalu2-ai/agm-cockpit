@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Headers, Post, Query, RawBodyRequest, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Headers, Post, Query, RawBodyRequest, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type { InboundCommunication } from './communication.contract';
@@ -38,8 +38,12 @@ export class CommunicationWebhookController {
     if (!secret || !request.rawBody || !verifyHmacSha256(request.rawBody, signature, secret)) throw new UnauthorizedException();
     const body = request.body as InboundCommunication;
     if (body.provider !== 'gmail' || body.channel !== 'email') throw new BadRequestException();
+    if (typeof body.providerMessageId !== 'string' || !body.providerMessageId ||
+        typeof body.providerEventId !== 'string' || !body.providerEventId) throw new BadRequestException();
     const companyId = this.companyFor('gmail', body.to);
-    return { received: true, message: await this.service.ingest(body, companyId) };
+    const allowedIds = this.guardedGmailIds(companyId);
+    const message = await this.gmail.readWebhookMessage(body.providerMessageId, body.providerEventId, allowedIds);
+    return { received: true, message: message ? await this.service.ingest(message, companyId) : null };
   }
 
   @Post('gmail-push')
@@ -51,9 +55,19 @@ export class CommunicationWebhookController {
     const companyId = this.companyFor('gmail', accountId);
     const notification = parseGmailPush(request.body);
     const eventId = String((request.body as { message?: { messageId?: string } })?.message?.messageId ?? notification.historyId);
-    const messages = await this.gmail.readHistory(notification.historyId, eventId);
+    const allowedIds = this.guardedGmailIds(companyId);
+    await allowedIds([]);
+    const messages = await this.gmail.readHistory(notification.historyId, eventId, allowedIds);
     for (const message of messages) await this.service.ingest(message, companyId);
     return { received: true, historyId: notification.historyId, inbound: messages.length };
+  }
+
+  private guardedGmailIds(companyId: string) {
+    const allow = this.service.gmailReadGate(companyId);
+    return async (ids: readonly string[]) => {
+      try { return await allow(ids); }
+      catch { throw new ServiceUnavailableException({ code: 'GMAIL_REPLAY_GUARD_UNAVAILABLE' }); }
+    };
   }
 
   private companyFor(provider: 'gmail' | 'whatsapp', accountId: string | undefined) {

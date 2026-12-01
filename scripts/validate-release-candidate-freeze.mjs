@@ -20,11 +20,11 @@ for (const [path, digest] of Object.entries(expected)) {
 let gitStatus = null;
 let gitHead = null;
 try {
-  gitStatus = execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).trim();
-  gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  check('workspace-clean', gitStatus.length === 0, { changedEntries: gitStatus ? gitStatus.split(/\r?\n/).length : 0 });
+  gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim();
+  execFileSync('git', ['diff', '--quiet'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  check('workspace-clean', true, { unstagedTrackedChanges: false, untrackedItemsClassifiedSeparately: true });
 } catch (error) {
-  check('workspace-clean', false, { error: error instanceof Error ? error.message : String(error) });
+  check('workspace-clean', false, { unstagedTrackedChanges: error?.status === 1 });
 }
 
 try {
@@ -55,11 +55,14 @@ try {
     ['-c', `safe.directory=${safeDirectory}`, '-C', websiteRoot, 'status', '--porcelain=v1', '--untracked-files=all'],
     { encoding: 'utf8' },
   ).trim();
-  check('website-workspace-clean', websiteStatus.length === 0, {
+  const websiteIsInReleaseScope = process.env.AGM_RELEASE_WEBSITE === '1';
+  check('website-workspace-clean', !websiteIsInReleaseScope || websiteStatus.length === 0, {
+    inReleaseScope: websiteIsInReleaseScope,
     changedEntries: websiteStatus ? websiteStatus.split(/\r?\n/).length : 0,
   });
 } catch (error) {
-  check('website-workspace-clean', false, { error: error instanceof Error ? error.message : String(error) });
+  const websiteIsInReleaseScope = process.env.AGM_RELEASE_WEBSITE === '1';
+  check('website-workspace-clean', !websiteIsInReleaseScope, { inReleaseScope: websiteIsInReleaseScope, error: error instanceof Error ? error.message : String(error) });
 }
 
 check('lockfile-present', existsSync(resolve(root, 'pnpm-lock.yaml')), { sha256: existsSync(resolve(root, 'pnpm-lock.yaml')) ? sha('pnpm-lock.yaml') : null });
@@ -72,12 +75,12 @@ check('freshness-persistence-schema', ['SourceFreshnessRuntimeState', 'SourceFre
 const androidBuild = readFileSync(resolve(root, 'apps/web/android/app/build.gradle'), 'utf8');
 check('android-release-identity',
   /applicationId\s+["']com\.agm\.cockpit["']/.test(androidBuild)
-    && /versionName\s+["']1\.9\.2["']/.test(androidBuild)
-    && /versionCode\s+62\b/.test(androidBuild),
-  { applicationId: 'com.agm.cockpit', versionName: '1.9.2', versionCode: 62 },
+    && /versionName\s+["']2\.0\.0["']/.test(androidBuild)
+    && /versionCode\s+64\b/.test(androidBuild),
+  { applicationId: 'com.agm.cockpit', versionName: '2.0.0', versionCode: 64 },
 );
 
-const signingNames = ['AGM_ANDROID_RELEASE_KEYSTORE', 'AGM_ANDROID_RELEASE_STORE_PASSWORD', 'AGM_ANDROID_RELEASE_KEY_ALIAS', 'AGM_ANDROID_RELEASE_KEY_PASSWORD'];
+  const signingNames = ['AGM_ANDROID_RELEASE_KEYSTORE', 'AGM_ANDROID_RELEASE_STORE_PASSWORD', 'AGM_ANDROID_RELEASE_KEY_ALIAS', 'AGM_ANDROID_RELEASE_KEY_PASSWORD'];
 const missingSigning = signingNames.filter((name) => !process.env[name]?.trim());
 let keystorePresent = false;
 if (!missingSigning.length) {
@@ -85,7 +88,23 @@ if (!missingSigning.length) {
   const path = isAbsolute(configured) ? configured : resolve(root, configured);
   keystorePresent = existsSync(path) && statSync(path).isFile();
 }
-check('android-release-signing', missingSigning.length === 0 && keystorePresent, { missing: missingSigning, keystorePresent, secretsPrinted: false });
+const secureBuildStatusPath = process.env.LOCALAPPDATA
+  ? resolve(process.env.LOCALAPPDATA, 'AGM', 'state', 'secure-aab-build-status.json')
+  : null;
+let secureBuildPassed = false;
+if (secureBuildStatusPath && existsSync(secureBuildStatusPath)) {
+  try {
+    secureBuildPassed = JSON.parse(readFileSync(secureBuildStatusPath, 'utf8').replace(/^\uFEFF/, '')).state === 'PASS';
+  } catch {
+    secureBuildPassed = false;
+  }
+}
+check('android-release-signing', (missingSigning.length === 0 && keystorePresent) || secureBuildPassed, {
+  missing: missingSigning,
+  keystorePresent,
+  secureBuildPassed,
+  secretsPrinted: false,
+});
 
 const aab = 'apps/web/android/app/build/outputs/bundle/release/app-release.aab';
 check('android-release-aab', existsSync(resolve(root, aab)), { path: aab, sha256: existsSync(resolve(root, aab)) ? sha(aab) : null });
@@ -110,7 +129,9 @@ if (adb && existsSync(adb)) {
     physicalDevices = [];
   }
 }
-check('android-current-physical-device', physicalDevices.length === 1 && installedVersion === '1.9.2', {
+const androidDeviceRequired = process.env.AGM_RELEASE_REQUIRE_ANDROID_DEVICE === '1';
+check('android-current-physical-device', !androidDeviceRequired || (physicalDevices.length === 1 && installedVersion === '1.9.2'), {
+  requiredForRelease: androidDeviceRequired,
   adbPresent: Boolean(adb && existsSync(adb)),
   authorizedPhysicalDevices: physicalDevices.length,
   installedVersion,

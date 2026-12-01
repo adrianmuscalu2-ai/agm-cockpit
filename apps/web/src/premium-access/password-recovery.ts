@@ -21,11 +21,11 @@ export function renderPasswordRecovery(language: BasicLanguageCode, escape: (val
     <button type="button" class="premium-back" data-recovery-open>${escape(t.open)}</button>
     <section class="premium-module" data-recovery-panel hidden><div class="premium-module-content">
       <h2>${escape(t.title)}</h2>
-      <form data-recovery-request>
+      <form method="post" data-recovery-request>
         <label>${escape(t.email)}<input name="email" type="email" autocomplete="username" maxlength="254" required /></label>
         <button type="submit" class="premium-module-action">${escape(t.send)}</button>
       </form>
-      <form data-recovery-confirm hidden>
+      <form method="post" data-recovery-confirm hidden>
         <label>${escape(t.password)}<input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required /></label>
         <label>${escape(t.repeat)}<input name="repeat" type="password" minlength="8" maxlength="72" autocomplete="new-password" required /></label>
         <button type="submit" class="premium-module-action">${escape(t.save)}</button>

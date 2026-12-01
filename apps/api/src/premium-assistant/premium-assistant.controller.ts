@@ -13,6 +13,9 @@ import { requestIdFromHeader } from '../common/request-ids';
 @UseGuards(JwtAuthGuard)
 export class PremiumAssistantController {
   constructor(private readonly assistant: PremiumAssistantService) {}
+  @Get('capabilities') capabilities(@CurrentUser() user: RequestContext) {
+    return responseEnvelope({ actionProtocol: user.roles.includes('PREMIUM_ACCESS') ? 'agma.actions.v1' : null });
+  }
   @Post('respond') respond(@CurrentUser() user: RequestContext, @Body() request: PremiumAssistantRequestDto, @Headers('x-request-id') requestId?: string) {
     const context = { ...user, requestId: requestIdFromHeader(requestId), correlationId: randomUUID() };
     return this.assistant.respond(context, request).then(responseEnvelope);

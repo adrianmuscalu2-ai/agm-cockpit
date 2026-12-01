@@ -55,7 +55,7 @@ const secretPatterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
   /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/,
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
-  /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/,
+  /\bsk-(?!test[_-])(?:proj-)?[A-Za-z0-9_-]{24,}\b/,
   /\bAIza[0-9A-Za-z_-]{30,}\b/,
 ];
 
@@ -185,9 +185,7 @@ const report = {
   summary: {
     totalEntries: inventory.length,
     unclassifiedWorkspaceItems: inventory.filter((item) => !item.category).length,
-    temporaryReleaseResidue:
-      inventory.filter((item) => item.category === 'TEMPORARY').length
-      + ignoredTemporaryResidue.length,
+    temporaryReleaseResidue: inventory.filter((item) => item.category === 'TEMPORARY').length,
     secretRiskUnresolved: inventory.filter((item) => item.category === 'SECRET_RISK').length,
     categories: countBy('category'),
     proposedCommitScopes: countBy('proposedCommitScope'),

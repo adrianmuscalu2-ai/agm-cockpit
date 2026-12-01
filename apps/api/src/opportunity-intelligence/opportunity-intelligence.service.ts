@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { RequestContext } from '../common/request-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthorityControlPlaneService } from '../authority-control-plane/authority-control-plane.service';
-import { CarMoverService } from '../car-mover/car-mover.service';
+import { CarMoverService, isActionableOfferMessage } from '../car-mover/car-mover.service';
 import { AuditService } from '../audit/audit.service';
 import type { AnalyzeOpportunityDto, AuthorityProofDto, DecideOpportunityDto, IntakeOpportunityDto } from './opportunity-intelligence.dto';
 import { aggregateChain, assessCost, assessRoute, hash, judgeChain, normalizeOpportunity, OPPORTUNITY_CONTRACT_VERSION, opportunityCopilotProjection, type NormalizedOpportunityValue } from './opportunity-intelligence.engine';
@@ -37,22 +37,31 @@ export class OpportunityIntelligenceService {
     const started = Date.now();
     const raw = this.raw(dto);
     const normalized = normalizeOpportunity(raw);
-    const existingRequest = await this.prisma.opportunityIntakeRecord.findUnique({ where: { companyId_idempotencyKey: { companyId: ctx.companyId, idempotencyKey: dto.idempotencyKey } } });
-    if (existingRequest) {
-      if (existingRequest.inputHash !== normalized.inputHash) throw new ConflictException('OPPORTUNITY_IDEMPOTENCY_REUSE_MISMATCH');
-      await Promise.all([
-        this.telemetry(ctx.companyId, 'premium.car-mover.intake-dedup', dto.provider, Date.now() - started, existingRequest.id, 100),
-        this.telemetry(ctx.companyId, 'premium.car-mover.opportunity-normalizer', 'deterministic-normalizer', Date.now() - started, existingRequest.normalizedOpportunityId ?? undefined, 100),
-      ]);
-      return { intakeId: existingRequest.id, normalizedOpportunityId: existingRequest.normalizedOpportunityId, deduplicated: true, correlatedAcrossChannels: false, freshnessStatus: existingRequest.freshnessStatus };
-    }
-    const correlated = await this.prisma.normalizedOpportunity.findFirst({ where: { companyId: ctx.companyId, canonicalKey: normalized.correlationKey, status: { in: ['AVAILABLE','REVIEWED'] } }, orderBy: { version: 'desc' } });
     const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'opportunity-intake:' + ctx.companyId}, 0))`;
+      const existingRequest = await tx.opportunityIntakeRecord.findUnique({ where: { companyId_idempotencyKey: { companyId: ctx.companyId, idempotencyKey: dto.idempotencyKey } } });
+      if (existingRequest) {
+        if (existingRequest.inputHash !== normalized.inputHash) throw new ConflictException('OPPORTUNITY_IDEMPOTENCY_REUSE_MISMATCH');
+        return { intakeId: existingRequest.id, normalizedOpportunityId: existingRequest.normalizedOpportunityId, deduplicated: true, correlatedAcrossChannels: false, freshnessStatus: existingRequest.freshnessStatus };
+      }
+      const correlated = await tx.normalizedOpportunity.findFirst({ where: { companyId: ctx.companyId, canonicalKey: normalized.correlationKey }, orderBy: { version: 'desc' } });
       let opportunity = correlated;
       const reference = { channel: dto.channel, provider: dto.provider, platformReference: dto.platformReference ?? null, idempotencyKey: dto.idempotencyKey, sourceTimestamp: dto.sourceTimestamp, inputHash: normalized.inputHash };
-      if (!opportunity) {
+      // Preserve terminal offers and never replace current facts with an older
+      // source. New material facts receive a new immutable opportunity identity.
+      const revised = Boolean(correlated && ['AVAILABLE', 'REVIEWED'].includes(correlated.status)
+        && normalized.sourceTimestamp >= correlated.sourceTimestamp && opportunityRevisionChanged(correlated, normalized));
+      if (!opportunity || revised) {
+        if (correlated) {
+          await tx.normalizedOpportunity.update({ where: { id: correlated.id }, data: { status: 'SUPERSEDED' } });
+          const expiredAt = new Date();
+          await tx.opportunityRouteAssessment.updateMany({ where: { companyId: ctx.companyId, opportunityId: correlated.id }, data: { validUntil: expiredAt } });
+          await tx.opportunityCostAssessment.updateMany({ where: { companyId: ctx.companyId, opportunityId: correlated.id }, data: { validUntil: expiredAt } });
+          const dependentChains = await tx.opportunityChain.findMany({ where: { companyId: ctx.companyId, opportunityIds: { array_contains: [correlated.id] } }, select: { id: true } });
+          await tx.opportunityVerdict.updateMany({ where: { companyId: ctx.companyId, chainId: { in: dependentChains.map(chain => chain.id) } }, data: { freshnessStatus: 'STALE' } });
+        }
         opportunity = await tx.normalizedOpportunity.create({ data: {
-          companyId: ctx.companyId, canonicalKey: normalized.correlationKey, platform: normalized.platform,
+          companyId: ctx.companyId, canonicalKey: normalized.correlationKey, version: (correlated?.version ?? 0) + 1, platform: normalized.platform,
           sourceOpportunityId: normalized.sourceOpportunityId, pickupLocation: json(normalized.pickupLocation), deliveryLocation: json(normalized.deliveryLocation),
           pickupWindowStart: normalized.pickupWindowStart, pickupWindowEnd: normalized.pickupWindowEnd, deliveryWindowStart: normalized.deliveryWindowStart, deliveryWindowEnd: normalized.deliveryWindowEnd,
           priceAmount: normalized.priceAmount === undefined ? undefined : new Prisma.Decimal(normalized.priceAmount), currencyCode: normalized.currencyCode,
@@ -69,30 +78,33 @@ export class OpportunityIntelligenceService {
         inputHash: normalized.inputHash, correlationKey: normalized.correlationKey, freshnessStatus: normalized.freshnessStatus,
         rawPayload: dto.retainRawPayload && dto.rawPayload ? json(dto.rawPayload) : undefined,
         rawPayloadRetentionUntil: dto.retainRawPayload ? new Date(Date.now() + 7 * 86_400_000) : undefined,
-        normalizedOpportunityId: opportunity.id, status: correlated ? 'CORRELATED' : 'INGESTED',
+        normalizedOpportunityId: opportunity.id, status: revised ? 'REVISED' : correlated ? 'CORRELATED' : 'INGESTED',
       } });
-      return { intakeId: intake.id, normalizedOpportunityId: opportunity.id, deduplicated: Boolean(correlated), correlatedAcrossChannels: Boolean(correlated && dto.channel !== firstReferenceChannel(correlated.sourceReferences)), freshnessStatus: normalized.freshnessStatus };
+      await this.audit.create({ actionCode: 'OPPORTUNITY_INTAKE_RECORDED', entityType: 'OpportunityIntakeRecord', entityId: intake.id, metadata: { normalizedOpportunityId: opportunity.id, supersedesId: revised ? correlated?.id : undefined, revised, deduplicated: Boolean(correlated) && !revised, freshnessStatus: normalized.freshnessStatus }, productId: 'agm-car-mover', moduleId: 'opportunity-intelligence' }, ctx, tx);
+      return { intakeId: intake.id, normalizedOpportunityId: opportunity.id, deduplicated: Boolean(correlated) && !revised, correlatedAcrossChannels: Boolean(correlated && dto.channel !== firstReferenceChannel(correlated.sourceReferences)), freshnessStatus: normalized.freshnessStatus };
     });
-    await this.audit.create({ actionCode: 'OPPORTUNITY_INTAKE_RECORDED', entityType: 'OpportunityIntakeRecord', entityId: result.intakeId, metadata: { normalizedOpportunityId: result.normalizedOpportunityId, deduplicated: result.deduplicated, freshnessStatus: result.freshnessStatus }, productId: 'agm-car-mover', moduleId: 'opportunity-intelligence' }, ctx);
     await Promise.all([
       this.telemetry(ctx.companyId, 'premium.car-mover.intake-dedup', dto.provider, Date.now() - started, result.intakeId, 100),
-      this.telemetry(ctx.companyId, 'premium.car-mover.opportunity-normalizer', 'deterministic-normalizer', Date.now() - started, result.normalizedOpportunityId, 100),
+      this.telemetry(ctx.companyId, 'premium.car-mover.opportunity-normalizer', 'deterministic-normalizer', Date.now() - started, result.normalizedOpportunityId ?? undefined, 100),
     ]);
     return result;
   }
 
   async importExistingOffers(ctx: RequestContext) {
     this.authorize(ctx);
-    const offers = await this.prisma.carMoverPlatformOffer.findMany({ where: { companyId: ctx.companyId, status: { in: ['NEW','REVIEWED'] } }, orderBy: { createdAt: 'asc' }, take: 200 });
+    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+    const offers = await this.prisma.carMoverPlatformOffer.findMany({ where: { companyId: ctx.companyId, status: { in: ['NEW','REVIEWED'] }, createdAt: { gte: cutoff } }, orderBy: { createdAt: 'desc' }, take: 200 });
     let ingested = 0; let duplicates = 0;
     for (const offer of offers) {
+      const source = await this.prisma.communicationMessage.findFirst({ where: { companyId: ctx.companyId, id: offer.sourceMessageId } });
+      if (!source || !isActionableOfferMessage(source, cutoff)) continue;
       const result = await this.intake({
         idempotencyKey: `car-mover-platform-offer:${offer.id}:v${offer.version}`, channel: offer.channel as 'email'|'whatsapp', provider: offer.platformName,
         platformReference: offer.externalReference ?? offer.id, sourceOpportunityId: offer.externalReference ?? offer.id, platform: offer.platformName,
         pickupLocation: offer.pickupLabel ?? undefined, deliveryLocation: offer.destinationLabel ?? undefined,
         pickupWindowStart: offer.pickupAt?.toISOString(), priceAmount: offer.offeredAmount ? Number(offer.offeredAmount) : undefined,
         currencyCode: offer.currencyCode ?? undefined, declaredKm: offer.estimatedKm ?? undefined, vehicleType: offer.vehicleDescription ?? undefined,
-        sourceTimestamp: offer.createdAt.toISOString(), retainRawPayload: false,
+        sourceTimestamp: source.occurredAt.toISOString(), retainRawPayload: false,
       }, ctx);
       if (result.deduplicated) duplicates += 1; else ingested += 1;
     }
@@ -213,12 +225,14 @@ export class OpportunityIntelligenceService {
       this.prisma.opportunityHumanDecision.findMany({ where: { companyId: ctx.companyId, verdictId: { in: verdicts.map((item) => item.id) } }, orderBy: { decidedAt: 'desc' } }),
     ]);
     const byId = new Map(chains.map((item) => [item.id, item]));
+    const currentIds = await this.currentOpportunityIds(chains.flatMap(chain => stringArray(chain.opportunityIds)), ctx.companyId);
     const decisionByVerdict = new Map(decisions.map((item) => [item.verdictId, item]));
     const routeIds = chains.flatMap((item) => stringArray(item.routeAssessmentIds));
     const routeAssessments = await this.prisma.opportunityRouteAssessment.findMany({ where: { companyId: ctx.companyId, routeAssessmentId: { in: routeIds } } });
     const routesById = new Map(routeAssessments.map((item) => [item.routeAssessmentId, item]));
     return verdicts.map((verdict) => {
       const chain = byId.get(verdict.chainId); const routes = chain ? stringArray(chain.routeAssessmentIds).map((id) => routesById.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item)) : [];
+      if (!chain || !stringArray(chain.opportunityIds).length || stringArray(chain.opportunityIds).some(id => !currentIds.has(id))) verdict = { ...verdict, freshnessStatus: 'STALE' };
       return { verdict, chain, humanDecision: decisionByVerdict.get(verdict.id) ?? null, mobilitySummary: { sources: [...new Set(routes.flatMap((item) => stringArray(item.sources)))], distanceKm: routes.reduce((sum, item) => sum + item.distanceKm, 0), durationMinutes: routes.reduce((sum, item) => sum + item.durationMinutes, 0), repositionKm: routes.reduce((sum, item) => sum + item.repositionKm, 0), estimatedTolls: routes.flatMap((item) => Array.isArray(item.tolls) ? item.tolls : []), freshnessStatus: routes.every((item) => item.validUntil > new Date()) ? 'FRESH' : 'STALE', validUntil: routes.length ? new Date(Math.min(...routes.map((item) => item.validUntil.getTime()))).toISOString() : null, warnings: routes.flatMap((item) => stringArray(item.warnings)) } };
     }).filter((item) => item.chain);
   }
@@ -234,36 +248,45 @@ export class OpportunityIntelligenceService {
 
   async decide(verdictId: string, dto: DecideOpportunityDto, ctx: RequestContext) {
     this.authorize(ctx);
-    const existing = await this.prisma.opportunityHumanDecision.findUnique({ where: { companyId_decisionKey: { companyId: ctx.companyId, decisionKey: dto.decisionKey } } });
-    if (existing) return { decision: existing, jobLinks: await this.prisma.opportunityJobLink.findMany({ where: { companyId: ctx.companyId, humanDecisionId: existing.id } }), idempotent: true };
-    const verdict = await this.prisma.opportunityVerdict.findFirst({ where: { id: verdictId, companyId: ctx.companyId } });
-    if (!verdict) throw new NotFoundException('OPPORTUNITY_VERDICT_NOT_FOUND');
-    const chain = await this.prisma.opportunityChain.findFirst({ where: { id: verdict.chainId, companyId: ctx.companyId } });
-    if (!chain) throw new NotFoundException('OPPORTUNITY_CHAIN_NOT_FOUND');
-    const routeIds = stringArray(chain.routeAssessmentIds);
-    if (dto.decision === 'ACCEPT') {
-      if (verdict.freshnessStatus !== 'FRESH' || verdict.classification === 'REJECT') throw new ConflictException('OPPORTUNITY_RECALCULATION_REQUIRED');
-      const validRoutes = await this.prisma.opportunityRouteAssessment.count({ where: { companyId: ctx.companyId, routeAssessmentId: { in: routeIds }, validUntil: { gt: new Date() } } });
-      if (validRoutes !== routeIds.length) throw new ConflictException('OPPORTUNITY_RECALCULATION_REQUIRED');
-    }
-    const decision = await this.prisma.opportunityHumanDecision.create({ data: { companyId: ctx.companyId, decisionKey: dto.decisionKey, verdictId, decision: dto.decision, decidedByUserId: ctx.userId, reason: dto.reason } });
-    await this.audit.create({ actionCode: `OPPORTUNITY_${dto.decision}`, entityType: 'OpportunityHumanDecision', entityId: decision.id, reason: dto.reason, metadata: { verdictId, chainId: chain.id, automaticAcceptance: false }, productId: 'agm-car-mover', moduleId: 'opportunity-intelligence' }, ctx);
-    if (dto.decision === 'REJECT') return { decision, jobLinks: [], automaticAcceptance: false };
-    const opportunities = await this.prisma.normalizedOpportunity.findMany({ where: { companyId: ctx.companyId, id: { in: stringArray(chain.opportunityIds) } } });
-    const byId = new Map(opportunities.map((item) => [item.id, item])); const links = [];
-    for (const opportunityId of stringArray(chain.opportunityIds)) {
-      const opportunity = byId.get(opportunityId); if (!opportunity) throw new NotFoundException('OPPORTUNITY_NOT_FOUND');
-      const vehicle = opportunity.vehicle as Record<string, unknown>; const pickup = opportunity.pickupLocation as Record<string, unknown>; const delivery = opportunity.deliveryLocation as Record<string, unknown>;
-      const sourceReference = `opportunity:${opportunity.id}:verdict:${verdict.id}`;
-      let job = await this.prisma.carMoverJob.findFirst({ where: { companyId: ctx.companyId, productId: 'agm-car-mover', sourceType: 'manual', sourceReference } });
-      if (!job) {
-        const created = await this.carMover.create({ vehicle: { vehicleClass: 'OTHER_DRIVABLE_VEHICLE', vehicleType: String(vehicle.vehicleType ?? 'UNKNOWN'), vin: vehicle.vin === 'UNKNOWN' ? undefined : String(vehicle.vin), registration: vehicle.registration === 'UNKNOWN' ? undefined : String(vehicle.registration) }, pickup: { label: String(pickup.label ?? 'UNKNOWN') }, destination: { label: String(delivery.label ?? 'UNKNOWN') }, sourceReference }, ctx);
-        job = await this.prisma.carMoverJob.findUniqueOrThrow({ where: { id: created.jobId } });
+    return this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'opportunity-intake:' + ctx.companyId}, 0))`;
+      const existing = await tx.opportunityHumanDecision.findUnique({ where: { companyId_decisionKey: { companyId: ctx.companyId, decisionKey: dto.decisionKey } } });
+      if (existing) {
+        if (existing.verdictId !== verdictId || existing.decision !== dto.decision) throw new ConflictException('OPPORTUNITY_DECISION_IDEMPOTENCY_REUSE_MISMATCH');
+        return { decision: existing, jobLinks: await tx.opportunityJobLink.findMany({ where: { companyId: ctx.companyId, humanDecisionId: existing.id } }), idempotent: true };
       }
-      links.push(await this.prisma.opportunityJobLink.create({ data: { companyId: ctx.companyId, humanDecisionId: decision.id, verdictId: verdict.id, normalizedOpportunityId: opportunity.id, jobId: job.id } }));
-      await this.prisma.normalizedOpportunity.update({ where: { id: opportunity.id }, data: { status: 'ACCEPTED' } });
-    }
-    return { decision, jobLinks: links, automaticAcceptance: false, createdOnlyAfterHumanDecision: true };
+      const verdict = await tx.opportunityVerdict.findFirst({ where: { id: verdictId, companyId: ctx.companyId } });
+      if (!verdict) throw new NotFoundException('OPPORTUNITY_VERDICT_NOT_FOUND');
+      const chain = await tx.opportunityChain.findFirst({ where: { id: verdict.chainId, companyId: ctx.companyId } });
+      if (!chain) throw new NotFoundException('OPPORTUNITY_CHAIN_NOT_FOUND');
+      const routeIds = stringArray(chain.routeAssessmentIds);
+      if (dto.decision === 'ACCEPT') {
+        const ids = stringArray(chain.opportunityIds);
+        const currentMembers = await tx.normalizedOpportunity.count({ where: { companyId: ctx.companyId, id: { in: ids }, status: { in: ['AVAILABLE', 'REVIEWED'] } } });
+        if (!ids.length || new Set(ids).size !== ids.length || currentMembers !== ids.length || !routeIds.length) throw new ConflictException('OPPORTUNITY_RECALCULATION_REQUIRED');
+        if (verdict.freshnessStatus !== 'FRESH' || verdict.classification === 'REJECT') throw new ConflictException('OPPORTUNITY_RECALCULATION_REQUIRED');
+        const validRoutes = await tx.opportunityRouteAssessment.count({ where: { companyId: ctx.companyId, routeAssessmentId: { in: routeIds }, validUntil: { gt: new Date() } } });
+        if (validRoutes !== routeIds.length) throw new ConflictException('OPPORTUNITY_RECALCULATION_REQUIRED');
+      }
+      const decision = await tx.opportunityHumanDecision.create({ data: { companyId: ctx.companyId, decisionKey: dto.decisionKey, verdictId, decision: dto.decision, decidedByUserId: ctx.userId, reason: dto.reason } });
+      await this.audit.create({ actionCode: `OPPORTUNITY_${dto.decision}`, entityType: 'OpportunityHumanDecision', entityId: decision.id, reason: dto.reason, metadata: { verdictId, chainId: chain.id, automaticAcceptance: false }, productId: 'agm-car-mover', moduleId: 'opportunity-intelligence' }, ctx, tx);
+      if (dto.decision === 'REJECT') return { decision, jobLinks: [], automaticAcceptance: false };
+      const opportunities = await tx.normalizedOpportunity.findMany({ where: { companyId: ctx.companyId, id: { in: stringArray(chain.opportunityIds) } } });
+      const byId = new Map(opportunities.map((item) => [item.id, item])); const links = [];
+      for (const opportunityId of stringArray(chain.opportunityIds)) {
+        const opportunity = byId.get(opportunityId); if (!opportunity) throw new NotFoundException('OPPORTUNITY_NOT_FOUND');
+        const vehicle = opportunity.vehicle as Record<string, unknown>; const pickup = opportunity.pickupLocation as Record<string, unknown>; const delivery = opportunity.deliveryLocation as Record<string, unknown>;
+        const sourceReference = `opportunity:${opportunity.id}:verdict:${verdict.id}`;
+        let job = await tx.carMoverJob.findFirst({ where: { companyId: ctx.companyId, productId: 'agm-car-mover', sourceType: 'manual', sourceReference } });
+        if (!job) {
+          const created = await this.carMover.create({ vehicle: { vehicleClass: 'OTHER_DRIVABLE_VEHICLE', vehicleType: String(vehicle.vehicleType ?? 'UNKNOWN'), vin: vehicle.vin === 'UNKNOWN' ? undefined : String(vehicle.vin), registration: vehicle.registration === 'UNKNOWN' ? undefined : String(vehicle.registration) }, pickup: { label: String(pickup.label ?? 'UNKNOWN') }, destination: { label: String(delivery.label ?? 'UNKNOWN') }, sourceReference }, ctx, tx);
+          job = await tx.carMoverJob.findUniqueOrThrow({ where: { id: created.jobId } });
+        }
+        links.push(await tx.opportunityJobLink.create({ data: { companyId: ctx.companyId, humanDecisionId: decision.id, verdictId: verdict.id, normalizedOpportunityId: opportunity.id, jobId: job.id } }));
+        await tx.normalizedOpportunity.update({ where: { id: opportunity.id }, data: { status: 'ACCEPTED' } });
+      }
+      return { decision, jobLinks: links, automaticAcceptance: false, createdOnlyAfterHumanDecision: true };
+    }, { maxWait: 10000, timeout: 30000 });
   }
 
   async executeOperationalDuty(agentId: string, ctx: RequestContext) {
@@ -306,7 +329,23 @@ export class OpportunityIntelligenceService {
   private async nextCostVersion(companyId: string, key: string) { return ((await this.prisma.opportunityCostAssessment.findFirst({ where: { companyId, assessmentKey: key }, orderBy: { version: 'desc' } }))?.version ?? 0) + 1; }
   private async nextChainVersion(companyId: string, key: string) { return ((await this.prisma.opportunityChain.findFirst({ where: { companyId, chainKey: key }, orderBy: { version: 'desc' } }))?.version ?? 0) + 1; }
   private async nextVerdictVersion(companyId: string, chainKey: string) { const chains = await this.prisma.opportunityChain.findMany({ where: { companyId, chainKey }, select: { id: true } }); return ((await this.prisma.opportunityVerdict.findFirst({ where: { companyId, chainId: { in: chains.map((item) => item.id) } }, orderBy: { version: 'desc' } }))?.version ?? 0) + 1; }
-  private async readRun(chainValue: unknown, verdictValue: unknown, companyId: string, idempotent: boolean) { const chainIds = stringArray(chainValue); const verdictIds = stringArray(verdictValue); const [chains, verdicts] = await Promise.all([this.prisma.opportunityChain.findMany({ where: { companyId, id: { in: chainIds } } }), this.prisma.opportunityVerdict.findMany({ where: { companyId, id: { in: verdictIds } } })]); return { chains, verdicts, copilot: opportunityCopilotProjection(verdicts.map((verdict) => { const chain = chains.find((item) => item.id === verdict.chainId)!; return { classification: verdict.classification, freshnessStatus: verdict.freshnessStatus, chain: { metrics: chain.metrics as Record<string, unknown>, opportunityIds: stringArray(chain.opportunityIds) } }; })), idempotent, automaticAcceptance: false }; }
+  private async currentOpportunityIds(ids: string[], companyId: string) {
+    const rows = await this.prisma.normalizedOpportunity.findMany({ where: { companyId, id: { in: ids }, status: { in: ['AVAILABLE', 'REVIEWED', 'ACCEPTED'] } }, select: { id: true } });
+    return new Set(rows.map(row => row.id));
+  }
+  private async readRun(chainValue: unknown, verdictValue: unknown, companyId: string, idempotent: boolean) {
+    const chainIds = stringArray(chainValue); const verdictIds = stringArray(verdictValue);
+    const [chains, storedVerdicts] = await Promise.all([this.prisma.opportunityChain.findMany({ where: { companyId, id: { in: chainIds } } }), this.prisma.opportunityVerdict.findMany({ where: { companyId, id: { in: verdictIds } } })]);
+    const currentIds = await this.currentOpportunityIds(chains.flatMap(chain => stringArray(chain.opportunityIds)), companyId);
+    const verdicts = storedVerdicts.map(verdict => {
+      const ids = stringArray(chains.find(chain => chain.id === verdict.chainId)?.opportunityIds);
+      return !ids.length || ids.some(id => !currentIds.has(id)) ? { ...verdict, freshnessStatus: 'STALE' } : verdict;
+    });
+    return { chains, verdicts, copilot: opportunityCopilotProjection(verdicts.flatMap(verdict => {
+      const chain = chains.find(item => item.id === verdict.chainId);
+      return chain ? [{ classification: verdict.classification, freshnessStatus: verdict.freshnessStatus, chain: { metrics: chain.metrics as Record<string, unknown>, opportunityIds: stringArray(chain.opportunityIds) } }] : [];
+    })), idempotent, automaticAcceptance: false };
+  }
   private telemetry(companyId: string, agentId: string, providerId: string, durationMs: number, outputReference?: string, confidence?: number) { return this.prisma.opportunityAgentTelemetry.upsert({ where: { companyId_agentId: { companyId, agentId } }, create: { companyId, agentId, health: 'PASS', lastRunAt: new Date(), durationMs, freshnessStatus: 'FRESH', backlog: 0, dependencyHealth: 'PASS', confidence, outputReference, providerId, contractVersion: OPPORTUNITY_CONTRACT_VERSION }, update: { health: 'PASS', lastRunAt: new Date(), durationMs, freshnessStatus: 'FRESH', backlog: 0, dependencyHealth: 'PASS', confidence, outputReference, providerId, contractVersion: OPPORTUNITY_CONTRACT_VERSION } }); }
 }
 
@@ -314,3 +353,16 @@ function normalizedFromRecord(value: { priceAmount: Prisma.Decimal|null; currenc
 function stringArray(value: unknown): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []; }
 function firstReferenceChannel(value: Prisma.JsonValue) { const first = Array.isArray(value) ? value[0] : undefined; return first && typeof first === 'object' && !Array.isArray(first) && typeof first.channel === 'string' ? first.channel : undefined; }
 function isFreshNow(timestamp: Date) { return Date.now() - timestamp.getTime() <= 60 * 60_000; }
+
+function opportunityRevisionChanged(previous: Prisma.NormalizedOpportunityGetPayload<Record<string, never>>, next: NormalizedOpportunityValue) {
+  const date = (value: Date | null | undefined) => value?.toISOString() ?? null;
+  const fields = (value: typeof previous | NormalizedOpportunityValue) => [
+    date(value.pickupWindowEnd), date(value.deliveryWindowStart), date(value.deliveryWindowEnd),
+    value.declaredKm == null ? null : Math.round(value.declaredKm),
+    value.vehicle, value.conditions, value.notes ?? null, date(value.sourceTimestamp),
+  ];
+  // JSON object key order in PostgreSQL is not a semantic change.
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)])) : value;
+  return hash(canonical(fields(previous))) !== hash(canonical(fields(next)));
+}

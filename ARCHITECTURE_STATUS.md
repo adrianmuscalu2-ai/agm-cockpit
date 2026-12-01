@@ -1,6 +1,17 @@
 # AGM Cockpit — Architecture Status
 
-**Data reconcilierii curente:** 18 septembrie 2026
+**Actualizare limitată AGMa — 28 noiembrie 2026:** API-ul public `/api/v1/health/ready`
+a raportat `ready`, baza disponibilă, versiunea `1.9.2`, commit
+`a6e6acf8c0a80f48ec69770fcc3d5c9973bde088`, build `api-45346962038-1`.
+Această observație nu certifică toate modulele, schema sau Android-ul instalat.
+Remedierile locale ulterioare privind execuția recuperării și versionarea Car Mover
+nu sunt publicate. Matricea și limitele lor sunt în
+`evidence/agma-remediation-20261128/status.json`.
+Identitățile de release de mai jos sunt checkpoint-ul istoric din septembrie;
+nu trebuie interpretate ca identități actuale de producție. Închiderile istorice
+rămân valabile numai în domeniul și pe artefactele lor originale.
+
+**Data checkpoint-ului istoric de mai jos:** 18 septembrie 2026
 
 **Statut document:** sursa canonică pentru starea arhitecturii și a implementării
 

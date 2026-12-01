@@ -1139,6 +1139,17 @@ model CommunicationMessage {
   @@index([companyId, status, statusUpdatedAt])
 }
 
+model GmailReplaySuppression {
+  companyId String @db.Uuid
+  messageId String @db.Uuid
+  digest    String @db.VarChar(64)
+  keyId     String @db.VarChar(64)
+
+  @@id([companyId, digest])
+  @@unique([companyId, messageId])
+  @@index([keyId])
+}
+
 model AuthorityScopePolicy {
   id                String   @id @default(uuid()) @db.Uuid
   companyId         String   @db.Uuid

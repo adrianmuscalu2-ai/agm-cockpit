@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { InboundCommunication, OutboundCommunication } from '../communication.contract';
+import type { AllowedGmailIds } from '../gmail-replay-suppression';
 import type { CommunicationProviderPort, CommunicationProviderTelemetry, ProviderSendResult } from '../communication-provider.port';
 
 type GmailPart = { mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: GmailPart[] };
@@ -65,42 +66,60 @@ export class GmailCommunicationProvider implements CommunicationProviderPort {
     return { providerMessageId: body.id, externalThreadId: body.threadId, status: 'sent' };
   }
 
-  async readHistory(historyId: string, pushEventId: string): Promise<InboundCommunication[]> {
+  async readHistory(historyId: string, pushEventId: string, allowedIds?: AllowedGmailIds): Promise<InboundCommunication[]> {
     if (!this.configured()) throw new Error('COMMUNICATION_PROVIDER_NOT_CONFIGURED:email');
+    if (!allowedIds) throw new Error('GMAIL_REPLAY_GUARD_REQUIRED');
     const response = await this.gmail(`/history?startHistoryId=${encodeURIComponent(historyId)}&historyTypes=messageAdded`);
     const history = await response.json() as { history?: Array<{ messagesAdded?: Array<{ message?: { id?: string } }> }> };
     const ids = [...new Set((history.history ?? []).flatMap((item) => item.messagesAdded ?? []).map((item) => item.message?.id).filter((id): id is string => Boolean(id)))];
-    const messages = await Promise.all(ids.map(id => this.getMessage(id)));
+    const visibleIds = await allowedIds(ids);
+    const messages = await mapWithConcurrency([...visibleIds], 5, id => this.getMessage(id));
     return messages.filter(message => !isAccountRecoveryMessage(message)).map(message => this.toInbound(message, pushEventId));
   }
 
-  async readRecent(maxMessages = 100): Promise<InboundCommunication[]> {
+  async readRecent(maxMessages = 100, allowedIds?: AllowedGmailIds): Promise<InboundCommunication[]> {
     if (!this.configured()) throw new Error('COMMUNICATION_PROVIDER_NOT_CONFIGURED:email');
+    if (!allowedIds) throw new Error('GMAIL_REPLAY_GUARD_REQUIRED');
     const query = encodeURIComponent('in:inbox newer_than:14d');
     const safeLimit = Math.max(1, Math.min(100, Math.floor(maxMessages)));
     const response = await this.gmail(`/messages?q=${query}&maxResults=${safeLimit}`);
     const list = await response.json() as { messages?: Array<{ id?: string }> };
     const ids = [...new Set((list.messages ?? []).map((item) => item.id).filter((id): id is string => Boolean(id)))];
-    const messages = await mapWithConcurrency(ids, 5, id => this.getMessage(id));
+    const visibleIds = await allowedIds(ids);
+    const messages = await mapWithConcurrency([...visibleIds], 5, id => this.getMessage(id));
     return messages.filter(message => !isAccountRecoveryMessage(message)).map(message => this.toInbound(message, `gmail-sync:${message.id}`));
   }
 
-  async searchInbox(query: string, maxMessages = 10): Promise<GmailInboxMessage[]> {
+  async readWebhookMessage(id: string, eventId: string, allowedIds: AllowedGmailIds): Promise<InboundCommunication | null> {
+    if (!this.configured()) throw new GmailProviderError('NOT_CONFIGURED');
+    if (!(await allowedIds([id])).includes(id)) return null;
+    const message = await this.getMessage(id);
+    if (message.id !== id) throw new GmailProviderError('API_FAILED');
+    return isAccountRecoveryMessage(message) ? null : this.toInbound(message, eventId);
+  }
+
+  async searchInbox(query: string, maxMessages = 10, allowedIds?: AllowedGmailIds): Promise<GmailInboxMessage[]> {
     if (!this.configured()) throw new GmailProviderError('NOT_CONFIGURED');
     const safeLimit = Math.max(1, Math.min(25, Math.floor(maxMessages)));
+    if (!allowedIds) throw new Error('GMAIL_REPLAY_GUARD_REQUIRED');
     const gmailQuery = ['in:inbox', query.trim()].filter(Boolean).join(' ');
     const response = await this.gmail(`/messages?q=${encodeURIComponent(gmailQuery)}&maxResults=${safeLimit}`);
     const list = await response.json() as { messages?: Array<{ id?: string }> };
     const ids = (list.messages ?? []).map((item) => item.id).filter((id): id is string => Boolean(id));
-    const messages = await mapWithConcurrency(ids, 5, id => this.getMessage(id));
+    const visibleIds = await allowedIds(ids);
+    const messages = await mapWithConcurrency([...visibleIds], 5, id => this.getMessage(id));
     return messages.filter(message => !isAccountRecoveryMessage(message)).map(message => this.toInboxMessage(message));
   }
 
-  async readThread(threadId: string): Promise<GmailInboxMessage[]> {
+  async readThread(threadId: string, allowedIds: AllowedGmailIds): Promise<GmailInboxMessage[]> {
     if (!this.configured()) throw new GmailProviderError('NOT_CONFIGURED');
-    const response = await this.gmail(`/threads/${encodeURIComponent(threadId)}?format=full`);
+    await allowedIds([]);
+    const response = await this.gmail(`/threads/${encodeURIComponent(threadId)}?format=minimal&fields=messages(id)`);
     const value = await response.json() as { messages?: GmailMessage[] };
-    return (value.messages ?? []).filter(message => !isAccountRecoveryMessage(message)).map((message) => this.toInboxMessage(message));
+    const ids = await allowedIds((value.messages ?? []).map(message => message.id).filter(Boolean));
+    const messages = await mapWithConcurrency([...ids], 5, id => this.getMessage(id));
+    const stillAllowed = new Set(await allowedIds(messages.map(message => message.id)));
+    return messages.filter(message => stillAllowed.has(message.id) && !isAccountRecoveryMessage(message)).map(message => this.toInboxMessage(message));
   }
 
   private async getMessage(id: string) {
@@ -120,7 +139,7 @@ export class GmailCommunicationProvider implements CommunicationProviderPort {
       from: emailAddress(headers.get('from') ?? ''),
       to: emailAddress(headers.get('to') ?? this.config.getOrThrow<string>('GMAIL_FROM_ADDRESS')),
       subject: headers.get('subject'),
-      bodyText: plainText(message.payload).trim(),
+      bodyText: messageText(message.payload).trim(),
       occurredAt: new Date(Number(message.internalDate ?? Date.now())).toISOString(),
       metadata: { gmailLabelsPreserved: true },
     };
@@ -200,7 +219,7 @@ function isAccountRecoveryMessage(message: GmailMessage) {
 }
 
 function plainText(part?: GmailPart): string {
-  if (!part) return '';
+  if (!part || part.filename?.trim() || part.body?.attachmentId) return '';
   if (part.mimeType === 'text/plain' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
   return (part.parts ?? []).map(plainText).filter(Boolean).join('\n');
 }
@@ -226,7 +245,7 @@ function messageText(part?: GmailPart): string {
 }
 
 function htmlText(part?: GmailPart): string {
-  if (!part) return '';
+  if (!part || part.filename?.trim() || part.body?.attachmentId) return '';
   if (part.mimeType === 'text/html' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
   return (part.parts ?? []).map(htmlText).filter(Boolean).join('\n');
 }

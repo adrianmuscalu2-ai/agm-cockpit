@@ -5,7 +5,6 @@ umask 077
 
 backup_dir="${AGM_BACKUP_DIR:-/opt/agm/backups/daily}"
 postgres_container="${AGM_POSTGRES_CONTAINER:-app-postgres-1}"
-retention_count="${AGM_BACKUP_RETENTION_COUNT:-7}"
 minimum_free_kib="${AGM_BACKUP_MINIMUM_FREE_KIB:-1048576}"
 lock_file="${AGM_BACKUP_LOCK_FILE:-/run/lock/agm-postgres-backup.lock}"
 
@@ -21,7 +20,6 @@ require_positive_integer() {
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || fail "${name}_must_be_a_positive_integer"
 }
 
-require_positive_integer "retention_count" "$retention_count"
 require_positive_integer "minimum_free_kib" "$minimum_free_kib"
 
 [[ "$backup_dir" == /opt/agm/backups/* ]] || fail "backup_directory_outside_approved_root"
@@ -54,6 +52,10 @@ final_dump="${backup_dir}/${base_name}.dump"
 temporary_manifest="${backup_dir}/.${base_name}.sha256.partial"
 final_manifest="${backup_dir}/${base_name}.sha256"
 
+for target in "$temporary_dump" "$final_dump" "$temporary_manifest" "$final_manifest"; do
+  [[ ! -e "$target" && ! -L "$target" ]] || fail "backup_name_already_exists"
+done
+
 cleanup() {
   rm -f -- "$temporary_dump" "$temporary_manifest"
 }
@@ -76,26 +78,9 @@ docker exec -i "$postgres_container" pg_restore --list <"$temporary_dump" >/dev/
 dump_hash="$(sha256sum "$temporary_dump" | awk '{print $1}')"
 printf '%s  %s\n' "$dump_hash" "$(basename "$final_dump")" >"$temporary_manifest"
 
-mv -- "$temporary_dump" "$final_dump"
-mv -- "$temporary_manifest" "$final_manifest"
-chmod 0600 "$final_dump" "$final_manifest"
-
-mapfile -t retained_dumps < <(
-  find "$backup_dir" -maxdepth 1 -type f -name 'agm-postgres-*.dump' -printf '%T@ %p\n' \
-    | sort -rn \
-    | awk '{print $2}'
-)
-
-if (( ${#retained_dumps[@]} > retention_count )); then
-  for expired_dump in "${retained_dumps[@]:retention_count}"; do
-    [[ "$expired_dump" == "$backup_dir"/agm-postgres-*.dump ]] \
-      || fail "retention_path_outside_approved_pattern"
-    expired_manifest="${expired_dump%.dump}.sha256"
-    rm -f -- "$expired_dump" "$expired_manifest"
-  done
-fi
-
-trap - EXIT
+# Publish without replacing existing files, even if another writer ignores the lock.
+ln -T -- "$temporary_dump" "$final_dump" || fail "backup_publish_collision"
+ln -T -- "$temporary_manifest" "$final_manifest" || fail "manifest_publish_collision"
 printf 'AGM_BACKUP status=success file=%s sha256=%s size_bytes=%s\n' \
   "$final_dump" \
   "$dump_hash" \

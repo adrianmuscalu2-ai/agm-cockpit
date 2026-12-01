@@ -14,6 +14,7 @@ import { verifiedPremiumSubject } from '../premium-access/premium-access.navigat
 import { isAndroidAssistantAvailable, launchAndroidAssistant, shareWithAndroidAi } from '../premium-capabilities/android-assistant.gateway';
 import { bindPhonePlanHandoff } from '../premium-capabilities/phone-plan-handoff';
 import { needsConversationPlanning } from '@agm/shared';
+import { isNativeAudioAvailable } from '../native-audio';
 
 type State = {
   schemaVersion: 1;
@@ -66,6 +67,7 @@ export function bindCopilotRuntime() {
   };
 
   root.querySelector('[data-copilot-route]')?.addEventListener('click', async () => {
+    if(isNativeAudioAvailable()){ask.click();return;}
     const confirmedText = transcript.value.trim();
     const state: State = {
       schemaVersion: 1,
@@ -169,7 +171,8 @@ export function bindCopilotRuntime() {
   }
 
   async function prepareCapability(state:State){
-    if(needsConversationPlanning(state.confirmedText))return;
+    // Android conversation owns proposal preparation; never race its model with a keyword preview.
+    if(isNativeAudioAvailable()||needsConversationPlanning(state.confirmedText))return;
     const selection=selectConversationalCapability(state.decision,state.confirmedText,wave2bEnabled(sessionStorage));if(selection.status==='CONVERSATION_ONLY')return;if(selection.status==='DENIED'){routingLedger.record({conversationId,intent:state.decision.intent,stage:'DENIED',outcome:selection.reason});runtimeRoot.querySelector<HTMLElement>('[data-assistant-status]')!.textContent=capabilityText(l,'denied');return;}const capabilityId=selection.capabilityId;routingLedger.record({conversationId,intent:state.decision.intent,capabilityId,stage:'CAPABILITY_SELECTED',outcome:'ALLOWLIST_MATCH'});
     const subjectId=verifiedPremiumSubject('premium.voice-assistant');
     const request:CapabilityRequest={requestId:crypto.randomUUID(),conversationId,capabilityId,productId:'agm-cockpit',moduleId:'premium-copilot',tenantId:subjectId?`tenant:${subjectId}`:'',subjectId:subjectId??'',premiumEntitled:Boolean(subjectId),parameters:capabilityId==='OPEN_DIALER'?extractPhone(state.confirmedText):capabilityId==='OPEN_MAPS'?extractDestination(state.confirmedText):extractCommunication(state.confirmedText,capabilityId),requestedAt:new Date().toISOString()};

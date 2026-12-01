@@ -7,3 +7,4 @@ export * from './agent-chain-performance';
 export * from './agent-chain-recorder';
 export * from './acpm';
 export * from './assistant-planning';
+export * from './assistant-actions';

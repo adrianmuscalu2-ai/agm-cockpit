@@ -6,6 +6,9 @@ import { DATA001_PERSISTENCE_CONTRACT } from '../src/prisma/persistence.contract
 const repositoryRoot = resolve(__dirname, '../../..');
 const schema = readFileSync(resolve(repositoryRoot, 'prisma/schema.prisma'), 'utf8');
 const migrationsRoot = resolve(repositoryRoot, 'prisma/migrations');
+// Local candidate only. Production approval does not follow from this integrity check.
+const gmailReplayCandidate = '20261125210000_gmail_replay_suppression';
+const gmailReplayCandidateSha256 = 'a3640207ecc62fcaa432d9a6094509f829eefc215e50c00da8974a384ca448ef';
 
 describe('DATA-001 persistence contract', () => {
   it('keeps PostgreSQL as the explicit datasource provider', () => {
@@ -30,11 +33,25 @@ describe('DATA-001 persistence contract', () => {
     const directories = readdirSync(migrationsRoot)
       .filter((name) => statSync(resolve(migrationsRoot, name)).isDirectory())
       .sort();
-    expect(directories).toEqual(DATA001_PERSISTENCE_CONTRACT.expectedMigrations.map(([name]) => name));
+    expect(directories).toEqual([
+      ...DATA001_PERSISTENCE_CONTRACT.expectedMigrations.map(([name]) => name),
+      gmailReplayCandidate,
+    ].sort());
     for (const [name, expectedHash] of DATA001_PERSISTENCE_CONTRACT.expectedMigrations) {
       const sql = readFileSync(resolve(migrationsRoot, name, 'migration.sql'));
       expect(createHash('sha256').update(sql).digest('hex')).toBe(expectedHash);
     }
+  });
+
+  it('pins the additive Gmail candidate without changing the approved migration hashes', () => {
+    const sql = readFileSync(resolve(migrationsRoot, gmailReplayCandidate, 'migration.sql'));
+    expect(createHash('sha256').update(sql).digest('hex')).toBe(gmailReplayCandidateSha256);
+    const statements = sql.toString('utf8').split(';').map(statement => statement.trim()).filter(Boolean);
+    expect(statements).toHaveLength(3);
+    for (const statement of statements) expect(statement).toMatch(/^CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS /);
+    const model = modelBody(schema, 'GmailReplaySuppression');
+    expect(model).toMatch(/@@id\(\[companyId, digest\]\)/);
+    expect(model).toMatch(/@@unique\(\[companyId, messageId\]\)/);
   });
 
   it('contains no destructive operation in the approved migration baseline', () => {

@@ -31,10 +31,12 @@ function semanticText(value: string): string {
 }
 
 export function canonicalizeAgmaAssistantName(value: string): string {
-  return value
+  // Persona spelling must never rewrite an email recipient or a URL.
+  return value.split(/((?:https?:\/\/|mailto:)\S+|[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi)
+    .map((part, index) => index % 2 ? part : part
     .replace(/\ba\s*[.\-]?\s*g\s*[.\-]?\s*m\s*[.\-]?\s*a\b/giu, AGMA_ASSISTANT_NAME)
     .replace(/\bagmeni\b/giu, AGMA_ASSISTANT_NAME)
-    .replace(/\bagma\b/giu, AGMA_ASSISTANT_NAME);
+    .replace(/\bagma\b/giu, AGMA_ASSISTANT_NAME)).join('');
 }
 
 export function assistantIdentityAnswer(value: string, language: BasicLanguageCode): string | null {

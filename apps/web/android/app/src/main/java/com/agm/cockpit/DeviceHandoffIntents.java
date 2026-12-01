@@ -110,17 +110,21 @@ final class DeviceHandoffIntents {
         String mimeType,
         String contentUri,
         String subject,
-        String navigationApp
+        String navigationApp,
+        String targetPackage
     ) {
         String normalizedAction = clean(action, 40).toUpperCase(Locale.ROOT);
         String normalizedValue = clean(value, 500);
         if ("ASSISTANT".equals(normalizedAction)) return launchAssistant(activity, contextText);
         if (normalizedValue.isEmpty() && !"SHARE".equals(normalizedAction)) return result("INVALID_INPUT", "VALUE_REQUIRED", null);
 
+        String preferred = clean(targetPackage, 240);
+        if (!preferred.isEmpty() && !preferred.matches("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")) return result("INVALID_INPUT", "INVALID_TARGET_PACKAGE", null);
+        if (!preferred.isEmpty() && !("NAVIGATION".equals(normalizedAction)||"DIAL".equals(normalizedAction)||"EMAIL_DRAFT".equals(normalizedAction)||"SHARE".equals(normalizedAction)||"CALENDAR".equals(normalizedAction))) return result("UNSUPPORTED", "TARGET_ACTION_UNSUPPORTED", null);
         Intent intent;
         switch (normalizedAction) {
             case "NAVIGATION":
-                return navigation(activity, normalizedValue, clean(navigationApp, 20));
+                return preferred.isEmpty() ? navigation(activity, normalizedValue, clean(navigationApp, 20)) : start(activity, navigationIntent(normalizedValue).setPackage(preferred), "PREFERRED_APP_UNAVAILABLE");
             case "DIAL":
                 intent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(normalizedValue)));
                 break;
@@ -131,6 +135,9 @@ final class DeviceHandoffIntents {
                 intent = new Intent(Intent.ACTION_INSERT)
                     .setData(CalendarContract.Events.CONTENT_URI)
                     .putExtra(CalendarContract.Events.TITLE, normalizedValue);
+                if (!clean(contextText, 2000).isEmpty()) {
+                    intent.putExtra(CalendarContract.Events.DESCRIPTION, clean(contextText, 2000));
+                }
                 if (startEpochMs != null && startEpochMs > 0) {
                     intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startEpochMs);
                 }
@@ -146,15 +153,16 @@ final class DeviceHandoffIntents {
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, false);
                 break;
             case "SHARE":
-                return share(activity, normalizedValue, clean(contextText, 2000), clean(mimeType, 120), clean(contentUri, 2000));
+                return share(activity, normalizedValue, clean(contextText, 2000), clean(mimeType, 120), clean(contentUri, 2000), preferred);
             case "EMAIL_DRAFT":
-                return emailDraft(activity, normalizedValue, clean(subject, 180), clean(contextText, 4000));
+                return emailDraft(activity, normalizedValue, clean(subject, 180), clean(contextText, 4000), preferred);
             case "MESSENGER_CHAT":
                 return messengerChat(activity, normalizedValue);
             default:
                 return result("UNSUPPORTED", "ACTION_NOT_ALLOWLISTED", null);
         }
-        return start(activity, intent, "NO_COMPATIBLE_ANDROID_HANDLER");
+        if (!preferred.isEmpty()) intent.setPackage(preferred);
+        return start(activity, intent, preferred.isEmpty() ? "NO_COMPATIBLE_ANDROID_HANDLER" : "PREFERRED_APP_UNAVAILABLE");
     }
 
     static JSObject protocolStatus(Activity activity) {
@@ -296,7 +304,7 @@ final class DeviceHandoffIntents {
         return start(activity, launch, "APP_LAUNCH_UNAVAILABLE");
     }
 
-    private static JSObject share(Activity activity, String value, String contextText, String mimeType, String contentUri) {
+    private static JSObject share(Activity activity, String value, String contextText, String mimeType, String contentUri, String preferred) {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType(mimeType.isEmpty() ? "text/plain" : mimeType);
         String text = !contextText.isEmpty() ? contextText : value;
@@ -308,6 +316,7 @@ final class DeviceHandoffIntents {
             share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (text.isEmpty() && contentUri.isEmpty()) return result("INVALID_INPUT", "SHARE_PAYLOAD_REQUIRED", null);
+        if (!preferred.isEmpty()) return start(activity, share.setPackage(preferred), "PREFERRED_APP_UNAVAILABLE");
         if (!hasHandler(activity.getPackageManager(), share)) return result("UNAVAILABLE", "NO_COMPATIBLE_ANDROID_HANDLER", null);
         try {
             activity.startActivity(Intent.createChooser(share, "Share with"));
@@ -317,11 +326,14 @@ final class DeviceHandoffIntents {
         }
     }
 
-    private static JSObject emailDraft(Activity activity, String recipient, String subject, String body) {
-        Intent draft = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(recipient)));
+    private static JSObject emailDraft(Activity activity, String recipient, String subject, String body, String preferred) {
+        // Email clients may ignore SENDTO extras; RFC 6068 carries the same reviewed content in the URI.
+        String mailto = "mailto:" + Uri.encode(recipient) + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(body);
+        Intent draft = new Intent(Intent.ACTION_SENDTO, Uri.parse(mailto));
         if (!subject.isEmpty()) draft.putExtra(Intent.EXTRA_SUBJECT, subject);
         if (!body.isEmpty()) draft.putExtra(Intent.EXTRA_TEXT, body);
-        return start(activity, draft, "EMAIL_CLIENT_UNAVAILABLE");
+        if (!preferred.isEmpty()) draft.setPackage(preferred);
+        return start(activity, draft, preferred.isEmpty() ? "EMAIL_CLIENT_UNAVAILABLE" : "PREFERRED_APP_UNAVAILABLE");
     }
 
     private static JSObject messengerChat(Activity activity, String value) {

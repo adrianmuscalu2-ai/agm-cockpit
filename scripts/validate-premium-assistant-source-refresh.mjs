@@ -3,6 +3,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--active-release'), 'Expected --active-release or no arguments');
+const activeRelease = args.length === 1;
+const archivedSourceId = 'CS-DE-TOLL-COLLECT-RATES';
+const inScope = (source) => !activeRelease || source.sourceId !== archivedSourceId;
+
 const root = resolve(import.meta.dirname, '..');
 const manifestPath = 'AGM_LIBRARY/PHASE3/PREMIUM_ASSISTANT_SOURCE_REFRESH_20260912/REFRESH_MANIFEST.json';
 const registryPath = 'AGM_LIBRARY/REGISTRY/canonical-sources.json';
@@ -11,20 +17,30 @@ const registry = json(registryPath);
 const byId = new Map(registry.sources.map((source) => [source.sourceId, source]));
 
 assert.equal(manifest.applied, true);
-assert.equal(manifest.allowlist.expectedCount, 16);
 assert.equal(manifest.policy.ttlSeconds, 604800);
 assert.equal(manifest.policy.ttlExtendedWithoutVerification, false);
 assert.equal(manifest.policy.exactByteIdentityRequiredForAutomaticCurrentness, true);
-assert.equal(manifest.records.length, 16);
-assert.deepEqual(manifest.counts, {
-  total: 16,
-  confirmedCurrent: 2,
+const records = manifest.records.filter(inScope);
+const expectedCounts = {
+  total: activeRelease ? 15 : 16,
+  confirmedCurrent: activeRelease ? 1 : 2,
   newVersionDetected: 12,
   freshnessUnknown: 2,
-});
-assert.equal(hashFile(registryPath), manifest.registry.afterSha256);
+};
+const counts = {
+  total: records.length,
+  confirmedCurrent: records.filter(({ outcome }) => outcome === 'CONFIRMED_CURRENT').length,
+  newVersionDetected: records.filter(({ outcome }) => outcome === 'NEW_VERSION_DETECTED').length,
+  freshnessUnknown: records.filter(({ outcome }) => outcome === 'FRESHNESS_UNKNOWN').length,
+};
+assert.deepEqual(counts, expectedCounts);
+if (!activeRelease) {
+  assert.equal(manifest.allowlist.expectedCount, 16);
+  assert.deepEqual(manifest.counts, expectedCounts);
+  assert.equal(hashFile(registryPath), manifest.registry.afterSha256);
+}
 
-for (const record of manifest.records) {
+for (const record of records) {
   const source = byId.get(record.sourceId);
   assert.ok(source, 'Refresh record has no registry source: ' + record.sourceId);
   assert.equal(hashFile(record.canonicalPath), record.priorSha256);
@@ -51,18 +67,19 @@ for (const record of manifest.records) {
 }
 
 const approvedCurrent = registry.sources.filter((source) =>
-  source.freshness?.currentStatus === 'CURRENT' && isApproved(source.authority?.reviewStatus));
+  inScope(source) && source.freshness?.currentStatus === 'CURRENT' && isApproved(source.authority?.reviewStatus));
 assert.deepEqual(
   approvedCurrent.map((source) => source.sourceId).sort(),
-  ['CS-DE-BFSTRMG', 'CS-DE-TOLL-COLLECT-RATES'],
+  activeRelease ? ['CS-DE-BFSTRMG'] : ['CS-DE-BFSTRMG', archivedSourceId],
 );
 
 console.log(JSON.stringify({
   contract: 'agm-premium-assistant-source-refresh-validation.v1',
   verdict: 'PASS',
-  counts: manifest.counts,
+  scope: activeRelease ? 'ACTIVE_RELEASE' : 'HISTORICAL_FULL',
+  counts,
   egressEligible: approvedCurrent.length,
-  registrySha256: manifest.registry.afterSha256,
+  ...(activeRelease ? {} : { registrySha256: manifest.registry.afterSha256 }),
 }));
 
 function json(path) {

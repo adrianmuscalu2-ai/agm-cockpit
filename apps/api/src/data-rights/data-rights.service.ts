@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { RequestContext } from '../common/request-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { appendLedgerRecord, ledgerKey, subjectPseudonym, type SuppressionAction } from './suppression-ledger';
+import { anonymizeSubjectGmail, gmailAnonymousAddress, scrubSubjectArchive } from './restore-suppression.service';
 
 const EXPORT_VERSION = 'agm-data-export.v2';
 type RightType = 'ACCESS_EXPORT'|'RECTIFICATION'|'DELETE_ACCOUNT'|'RESTRICTION'|'OBJECTION'|'PORTABILITY';
@@ -33,7 +34,7 @@ export class DataRightsService {
   async exportSelf(ctx: RequestContext) {
     const request=await this.start(ctx,'ACCESS_EXPORT');
     try {
-      const [user,sessions,preDeparture,incidentsReported,communications,transportsCreated,transportStateActions,financialEntries,evidenceUploaded,operationalStreams,operationalEvents,carMoverCreated,carMoverAssigned,auditEvents]=await Promise.all([
+      const [user,sessions,preDeparture,incidentsReported,communications,transportsCreated,transportStateActions,financialEntries,evidenceUploaded,operationalStreams,operationalEvents,carMoverCreated,carMoverAssigned,auditEvents,sharedArchive]=await Promise.all([
         this.prisma.user.findFirst({where:{id:ctx.userId,companyId:ctx.companyId},select:{id:true,companyId:true,displayName:true,email:true,phoneNumber:true,status:true,personalDataStatus:true,createdAt:true,updatedAt:true,lastLoginAt:true,roles:{select:{assignedAt:true,role:{select:{code:true,displayName:true}}}}}}),
         this.prisma.authSession.findMany({where:{userId:ctx.userId,companyId:ctx.companyId},select:{id:true,familyId:true,generation:true,expiresAt:true,revokedAt:true,replacedAt:true,reuseDetectedAt:true,lastUsedAt:true,createdAt:true}}),
         this.prisma.preDepartureSession.findMany({where:{driverUserId:ctx.userId,companyId:ctx.companyId},include:{answers:true}}),
@@ -48,9 +49,10 @@ export class DataRightsService {
         this.prisma.carMoverJob.findMany({where:{createdByUserId:ctx.userId,companyId:ctx.companyId},include:{vehicleSubject:true}}),
         this.prisma.carMoverJob.findMany({where:{assignedDriverUserId:ctx.userId,companyId:ctx.companyId},include:{vehicleSubject:true}}),
         this.prisma.auditEvent.findMany({where:{companyId:ctx.companyId,OR:[{actorUserId:ctx.userId},{subjectId:ctx.userId}]}}),
+        this.prisma.agmSharedArchiveRecord.findMany({where:{companyId:ctx.companyId,ownerUserId:ctx.userId},orderBy:{createdAt:'asc'}}),
       ]);
       if(!user) throw new NotFoundException('DATA_SUBJECT_NOT_FOUND');
-      const data={sessions,preDeparture,incidentsReported,communications,transportsCreated,transportStateActions,financialEntries,evidenceUploaded,operationalStreams,operationalEvents,carMoverCreated,carMoverAssigned,auditEvents};
+      const data={sessions,preDeparture,incidentsReported,communications,transportsCreated,transportStateActions,financialEntries,evidenceUploaded,operationalStreams,operationalEvents,carMoverCreated,carMoverAssigned,auditEvents,sharedArchive};
       const payload={schemaVersion:EXPORT_VERSION,requestId:request.id,generatedAt:new Date().toISOString(),subject:user,data};
       const exportSha256=createHash('sha256').update(JSON.stringify(payload)).digest('hex');
       const recordCounts=Object.fromEntries(Object.entries(data).map(([key,value])=>[key,value.length]));
@@ -82,12 +84,18 @@ export class DataRightsService {
     const anonymous=`deleted-${randomUUID()}@deleted.invalid`;
     try{await this.suppressionLedger(ctx,'DELETE','PREPARED',requestId);
       await this.prisma.$transaction(async(tx:Prisma.TransactionClient)=>{
+        const value = process.env.DSAR_SUPPRESSION_LEDGER_KEY;
+        const key = value ? ledgerKey(value) : undefined;
+        const gmailAnonymous = key ? gmailAnonymousAddress(subjectPseudonym(ctx.companyId, ctx.userId, key)) : anonymous;
+        await tx.$executeRaw`LOCK TABLE "CommunicationMessage" IN SHARE ROW EXCLUSIVE MODE`;
+        await anonymizeSubjectGmail(tx, user, gmailAnonymous, key, 'ACCOUNT');
         await tx.authSession.deleteMany({where:{userId:ctx.userId,companyId:ctx.companyId}});
         await tx.userRole.deleteMany({where:{userId:ctx.userId,companyId:ctx.companyId}});
+        await scrubSubjectArchive(tx, { id: ctx.userId, companyId: ctx.companyId }, new Date());
         await tx.communicationMessage.updateMany({where:{createdByUserId:ctx.userId,companyId:ctx.companyId},data:{fromAddress:anonymous,toAddress:anonymous,subject:null,bodyText:'[deleted]',createdByUserId:null,metadata:{anonymized:true}}});
         await tx.evidenceMetadata.updateMany({where:{uploadedByUserId:ctx.userId,companyId:ctx.companyId},data:{originalFileName:null,description:null,metadata:{anonymized:true}}});
         await tx.user.update({where:{id:ctx.userId},data:{displayName:'Deleted user',email:anonymous,phoneNumber:null,passwordHash:'ACCOUNT_DELETED',status:'Deleted',personalDataStatus:'Anonymized',anonymizedAt:new Date(),lastLoginAt:null}});
-        await tx.dataSubjectRequest.update({where:{id:requestId},data:{status:'COMPLETED',completedAt:new Date(),metadata:{method:'DIRECT_IDENTIFIERS_AND_LINKED_CONTENT_ANONYMIZED',completedSteps:['sessions','roles','communications','evidenceMetadata','user'],auditContent:'STATUS_AND_STEP_NAMES_ONLY'}}});
+        await tx.dataSubjectRequest.update({where:{id:requestId},data:{status:'COMPLETED',completedAt:new Date(),metadata:{method:'DIRECT_IDENTIFIERS_AND_LINKED_CONTENT_ANONYMIZED',completedSteps:['sessions','roles','sharedArchive','communications','evidenceMetadata','user'],auditContent:'STATUS_AND_STEP_NAMES_ONLY'}}});
       });
       await this.suppressionLedger(ctx,'DELETE','APPLIED',requestId);return{requestId,status:'COMPLETED'};
     }catch(error){await this.fail(requestId,error,completedSteps);throw error;}

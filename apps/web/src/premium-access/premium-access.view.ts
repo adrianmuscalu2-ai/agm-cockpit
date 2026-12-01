@@ -59,7 +59,7 @@ export function renderPremiumAccessView(language: AccessLanguage, escapeHtml: (v
         <a class="premium-module-action" href="/premium" data-module="premium" data-access-premium-link hidden aria-disabled="true">${escapeHtml(text.openPremium)}</a>
       </div></article>
     </div>
-    <form data-access-login class="premium-module" autocomplete="on">
+    <form method="post" data-access-login class="premium-module" autocomplete="on">
       <div class="premium-module-content"><h2>${escapeHtml(text.login)}</h2>
         <label>${escapeHtml(text.email)} <input name="email" type="email" autocomplete="username" required /></label>
         <label>${escapeHtml(text.password)}

@@ -1,0 +1,20 @@
+import { currentAgmaIncident, readIncidentJournal } from '../src/incident-journal';
+import { monitoringAgents } from '../src/monitoring-department';
+import { inspectorReports } from '../src/inspector-agent';
+import { renderTurnEvidenceLedger, turnIncidentDrillJournal, turnPassGate, turnVersionJournal } from '../src/turn-evidence-ledger';
+import { turnModules } from '../src/turn-command-center';
+import { turnOrganizationAgents } from '../src/turn-organization-chart';
+
+if (!turnModules.some((item) => item.id === 'basic') || !turnModules.some((item) => item.id === 'premium') || !turnModules.some((item) => item.id === 'incident-drill')) throw new Error('TURN_MODULES_MISSING');
+const drill = monitoringAgents.find((agent) => agent.id === 'monitor-incident-drill');
+if (!drill) throw new Error('INCIDENT_DRILL_AGENT_MISSING');
+const organizationNode = turnOrganizationAgents.find((agent) => agent.id === 'monitor-incident-drill');
+if (!organizationNode || organizationNode.reportsToId !== 'chief-monitoring-inspector') throw new Error('INCIDENT_DRILL_REPORTING_MISSING');
+if (!inspectorReports.some((report) => report.ownerId === 'monitor-incident-drill' && report.status === 'attention')) throw new Error('INSPECTOR_RECORD_MISSING');
+if (!turnIncidentDrillJournal.some((record) => record.id === currentAgmaIncident.id && record.status === 'FAIL')) throw new Error('DRILL_EVIDENCE_MISSING');
+if (!turnVersionJournal.some((record) => record.version.includes('VC54') && !turnPassGate(record).allowed)) throw new Error('VC54_PASS_GATE_MISSING');
+const storage = { getItem: () => null, setItem: () => undefined } as unknown as Storage;
+if (!readIncidentJournal(storage).some((incident) => incident.id === currentAgmaIncident.id)) throw new Error('INCIDENT_JOURNAL_ENTRY_MISSING');
+const html = renderTurnEvidenceLedger();
+if (!html.includes('PASS BLOCAT') || !html.includes('Incident Drill')) throw new Error('LEDGER_RENDER_MISSING');
+console.log('TURN evidence ledger: PASS (current Android incident remains correctly blocked)');

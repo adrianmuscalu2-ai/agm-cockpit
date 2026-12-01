@@ -30,6 +30,15 @@ describe('AGMA conversational planning without execution authority',()=>{
   it('still requires verified public information when a plan depends on weather',()=>{
     expect(requiresLiveSearch('Organizează agenda după vremea de azi')).toBe(true);
   });
+  it('keeps Romanian spoken stop corrections in planning without granting an action',()=>{
+    const history=[{role:'user',text:'Planifică o oprire la ora 14'},{role:'assistant',text:'Plan propus: oprire la 14:00.'}];
+    for(const confirmedText of ['Mut-o la ora 15','Mută-o la ora 15','mut o la ora 15','  Mut–o la ora 15  ']) {
+      expect(assistantThinkingProfile({confirmedText,history}).planning).toBe(true);
+      expect(assistantThinkingProfile({confirmedText,history:[]}).planning).toBe(false);
+    }
+    expect(assistantThinkingProfile({confirmedText:'Mut documente',history}).planning).toBe(false);
+    expect(assistantThinkingProfile({confirmedText:'Sună Mona',history}).planning).toBe(false);
+  });
   it('does not present a truncated provider plan as a complete answer',async()=>{
     jest.spyOn(global,'fetch').mockResolvedValue(new Response(JSON.stringify({status:'incomplete',output_text:'Am pregătit primul pas...'})));
     await expect(new PremiumAssistantService(config).respond(user,request)).rejects.toThrow('incomplete');
@@ -45,4 +54,35 @@ describe('AGMA conversational planning without execution authority',()=>{
     expect(result.text).toContain('09:00');
     expect(result.externalEffectPerformed).toBe(false);
   });
+});
+
+describe('personal day planning does not require public evidence',()=>{
+ it('recognizes spoken day-organization requests and schedule follow-ups',()=>{
+  for(const text of ['ajuta ma sa mi organizez ziua de azi','Ajuta-ma sa-mi organizez ziua.','Help me organize my day today','Organisiere meinen Tag heute']) {
+   expect(needsConversationPlanning(text)).toBe(true); expect(requiresLiveSearch(text)).toBe(false);
+  }
+  const history=[{role:'user',text:'Ajuta-ma sa-mi organizez ziua de azi'}];
+  expect(requiresLiveSearch('Am atelier la 09:00 azi si client la 11:00',history)).toBe(false);
+  expect(requiresLiveSearch('Cum este vremea azi?',history)).toBe(true);
+  expect(requiresLiveSearch('Care sunt preturile actuale?',history)).toBe(true);
+ });
+ it('passes missing personal facts to the model for a focused clarification without a web gate',async()=>{
+  const spy=jest.spyOn(global,'fetch').mockResolvedValue(new Response(JSON.stringify({status:'completed',output_text:'Ce ai de facut azi si ce programari au ore fixe?'})));
+  try{const result=await new PremiumAssistantService(config).respond(user,{...request,confirmedText:'ajuta ma sa mi organizez ziua de azi'});
+   expect(result.text).toContain('ore fixe?');expect(result.externalEffectPerformed).toBe(false);
+   const body=JSON.parse(String(spy.mock.calls[0][1]?.body));expect(body.tools).toBeUndefined();
+   expect(body.input[0].content).toContain('Missing personal information is a reason to continue discovery');
+  }finally{spy.mockRestore();}
+ });
+});
+
+describe('private agenda with an expired public library match',()=>{
+ it('does not replace a clarification with a missing-public-source refusal',async()=>{
+  const spy=jest.spyOn(global,'fetch').mockResolvedValue(new Response(JSON.stringify({status:'completed',output_text:'Ce ai de facut azi si ce ore sunt fixe?'})));
+  const knowledge={resolve:()=>({sources:[],context:[],requiresLiveSearch:true}),createTrace:()=>({traceId:'expired-fixture',status:'NO_VERIFIED_SOURCES',sources:[],counts:{total:0,library:0,cache:0,live:0}})} as any;
+  try{const result=await new PremiumAssistantService(config,undefined,knowledge).respond(user,{...request,confirmedText:'ajuta ma sa mi organizez ziua de azi',surface:'ANDROID',actionProtocol:'agma.actions.v1'});
+   expect(result.text).toContain('ore sunt fixe?');const body=JSON.parse(String(spy.mock.calls[0][1]?.body));
+   expect((body.tools??[]).some((tool:any)=>tool.type==='web_search')).toBe(false);
+  }finally{spy.mockRestore();}
+ });
 });

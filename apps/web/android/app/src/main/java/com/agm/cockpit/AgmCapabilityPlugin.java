@@ -61,6 +61,9 @@ public class AgmCapabilityPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void discoverActionTargets(PluginCall call) { call.resolve(AndroidApplicationRoutes.discover(getActivity())); }
+
+    @PluginMethod
     public void discoverApplications(PluginCall call) {
         PackageManager packageManager = getContext().getPackageManager();
         Intent launcher = new Intent(Intent.ACTION_MAIN);
@@ -74,7 +77,8 @@ public class AgmCapabilityPlugin extends Plugin {
             String packageName = application.packageName == null ? "" : application.packageName.trim();
             if (packageName.isEmpty() || !seen.add(packageName)) continue;
             CharSequence label = application.loadLabel(packageManager);
-            applications.put(applicationEntry(packageManager, application));
+            JSObject entry = applicationEntry(packageManager, application, call.getBoolean("includeIcons", true));
+            applications.put(entry);
         }
         JSObject result = new JSObject();
         result.put("applications", applications);
@@ -102,13 +106,15 @@ public class AgmCapabilityPlugin extends Plugin {
         }
     }
 
-    private JSObject applicationEntry(PackageManager packageManager, ApplicationInfo application) {
+    private JSObject applicationEntry(PackageManager packageManager, ApplicationInfo application) { return applicationEntry(packageManager, application, true); }
+
+    private JSObject applicationEntry(PackageManager packageManager, ApplicationInfo application, boolean includeIcon) {
         String packageName = application.packageName == null ? "" : application.packageName.trim();
         CharSequence label = application.loadLabel(packageManager);
         JSObject entry = new JSObject();
         entry.put("packageName", packageName);
         entry.put("appName", label == null ? packageName : label.toString());
-        entry.put("iconUri", iconDataUri(application.loadIcon(packageManager)));
+        if (includeIcon) entry.put("iconUri", iconDataUri(application.loadIcon(packageManager)));
         entry.put("systemApp", (application.flags & ApplicationInfo.FLAG_SYSTEM) != 0);
         entry.put("availability", "AVAILABLE");
         return entry;
@@ -144,7 +150,8 @@ public class AgmCapabilityPlugin extends Plugin {
             call.getString("mimeType", ""),
             call.getString("contentUri", ""),
             call.getString("subject", ""),
-            call.getString("navigationApp", "")
+            call.getString("navigationApp", ""),
+            call.getString("targetPackage", "")
         ));
     }
 

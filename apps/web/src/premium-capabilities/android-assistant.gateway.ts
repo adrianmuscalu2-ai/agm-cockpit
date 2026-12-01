@@ -1,3 +1,4 @@
+import { preferredAppPackage } from '../application-access/android-app-preferences';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { routeDeviceOperation } from '../device-capability-router/device-capability.runtime';
 import { captureDeviceHandoffContext, installDeviceHandoffResumeListener } from '../device-capability-router/device-handoff.context';
@@ -33,6 +34,7 @@ export type DeviceHandoffResult = {
 export type DeviceHandoffRequest = {
   action: DeviceHandoffAction;
   value?: string;
+  targetPackage?: string;
   navigationApp?: 'MAPS' | 'WAZE' | 'TOMTOM';
   contextText?: string;
   hour?: number;
@@ -166,13 +168,15 @@ export async function performAndroidDeviceHandoff(request: DeviceHandoffRequest,
   moduleId?: string;
   sensitivity?: DataSensitivity;
   draftSelector?: string;
+  captureContext?: boolean;
+  stillAuthorized?: () => boolean;
 } = {}): Promise<DeviceHandoffResult> {
   if (!isAndroidAssistantAvailable()) return { status: 'UNAVAILABLE', reason: 'ANDROID_REQUIRED' };
   const sensitivity = options.sensitivity ?? 'PUBLIC';
   if (request.action === 'ASSISTANT') {
     return launchAndroidAssistant({
       moduleId: options.moduleId, sensitivity, draftSelector: options.draftSelector,
-      draft: request.contextText, contextText: request.contextText,
+      draft: request.contextText, contextText: request.contextText, stillAuthorized: options.stillAuthorized,
     });
   }
   const guardian = await authorize(
@@ -185,12 +189,16 @@ export async function performAndroidDeviceHandoff(request: DeviceHandoffRequest,
     const decision = await routeDeviceOperation({ operation: 'SHARE_CONTEXT', sensitivity, userConfirmedExternal: true });
     if (decision.authority !== 'EXTERNAL_DEVICE_AI') return { status: 'UNAVAILABLE', reason: decision.reason };
   }
-  captureDeviceHandoffContext({
-    moduleId: options.moduleId ?? 'android-device-handoff', sensitivity,
-    draftSelector: options.draftSelector, draft: request.value ?? request.contextText,
-  });
+  if (options.stillAuthorized && !options.stillAuthorized()) return { status: 'UNAVAILABLE', reason: 'HANDOFF_REVIEW_CANCELLED' };
+  if (options.captureContext !== false) {
+    captureDeviceHandoffContext({
+      moduleId: options.moduleId ?? 'android-device-handoff', sensitivity,
+      draftSelector: options.draftSelector, draft: request.value ?? request.contextText,
+    });
+  }
   return withGuardian(await capability.performDeviceHandoff({
     ...request,
+    targetPackage: request.targetPackage ?? preferredAppPackage(request.action,request.navigationApp,request.mimeType,request.contentUri),
     value: request.value?.trim().slice(0, 500),
     contextText: request.contextText?.trim().slice(0, 2000),
   }), guardian);

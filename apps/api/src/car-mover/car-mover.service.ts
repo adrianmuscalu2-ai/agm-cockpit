@@ -18,15 +18,16 @@ import { classifyCarMoverVehicle, confirmedRoutingPolicy, routingPolicyFor } fro
 export class CarMoverService {
   constructor(private readonly prisma:PrismaService, private readonly audit:AuditService, @Optional() private readonly pilot?:PilotOperationsService) {}
 
-  async create(dto:CreateCarMoverJobDto, ctx:RequestContext) {
+  async create(dto:CreateCarMoverJobDto, ctx:RequestContext, transaction?:Prisma.TransactionClient) {
     this.authorize(ctx);
-    return this.prisma.$transaction(async tx => {
+    const createInTransaction = async (tx:Prisma.TransactionClient) => {
       const vehicle=await tx.carMoverVehicleSubject.create({data:{companyId:ctx.companyId,productId:CAR_MOVER_SCOPE.productId,...dto.vehicle,details:dto.vehicle.details as Prisma.InputJsonValue|undefined,createdByUserId:ctx.userId}});
       const job=await tx.carMoverJob.create({data:{companyId:ctx.companyId,productId:CAR_MOVER_SCOPE.productId,moduleId:CAR_MOVER_SCOPE.moduleId,subjectType:CAR_MOVER_SCOPE.subjectType,vehicleSubjectId:vehicle.id,pickupSnapshot:dto.pickup as unknown as Prisma.InputJsonValue,destinationSnapshot:dto.destination as unknown as Prisma.InputJsonValue,sourceType:'manual',sourceReference:dto.sourceReference,createdByUserId:ctx.userId}});
       const event=await this.appendEvent(tx,job.id,0,'CAR_MOVER_JOB_CREATED',{vehicleSubjectId:vehicle.id,vehicleClass:vehicle.vehicleClass,vehicleType:vehicle.vehicleType,state:job.currentState},ctx);
       const audit=await this.audit.create({actionCode:'car-mover-job-created',entityType:CAR_MOVER_SCOPE.subjectType,entityId:job.id,reason:'Controlled manual Car Mover job intake.',afterSnapshot:job,productId:CAR_MOVER_SCOPE.productId,moduleId:CAR_MOVER_SCOPE.moduleId,subjectType:CAR_MOVER_SCOPE.subjectType,subjectId:job.id},ctx,tx);
       return {jobId:job.id,vehicleSubjectId:vehicle.id,state:job.currentState,eventId:event.eventId,auditEventId:audit.id,productId:job.productId};
-    });
+    };
+    return transaction ? createInTransaction(transaction) : this.prisma.$transaction(createInTransaction);
   }
 
   async list(ctx:RequestContext) { this.authorize(ctx); return this.prisma.carMoverJob.findMany({where:{companyId:ctx.companyId,productId:CAR_MOVER_SCOPE.productId},include:{vehicleSubject:true},orderBy:{updatedAt:'desc'}}); }
@@ -89,55 +90,58 @@ export class CarMoverService {
 
   async analyzeInboundOffers(ctx:RequestContext) {
     this.authorize(ctx);
-    const pending=await this.prisma.carMoverPlatformOffer.findMany({where:{companyId:ctx.companyId,status:'NEW'},orderBy:{createdAt:'asc'},take:200});
-    let reclassified=0;
-    for(const offer of pending){
-      const source=await this.prisma.communicationMessage.findFirst({where:{id:offer.sourceMessageId,companyId:ctx.companyId}});
-      if(!source)continue;
-      const current=parsePlatformOffer(`${source.subject??''}\n${source.bodyText}`,source.provider,source.fromAddress);
-      if(current.isOffer)continue;
-      await this.prisma.$transaction(async tx=>{
-        const updated=await tx.carMoverPlatformOffer.update({where:{id:offer.id},data:{status:'DISMISSED',version:{increment:1}}});
-        await this.appendOfferEvent(tx,offer.id,updated.version,'CAR_MOVER_PLATFORM_OFFER_RECLASSIFIED',{from:offer.status,to:'DISMISSED',reason:'PARSER_FALSE_POSITIVE_REJECTED'},ctx);
-        await this.audit.create({actionCode:'car-mover-platform-offer-reclassified',entityType:'CarMoverPlatformOffer',entityId:offer.id,reason:'Parser revalidation rejected a previously extracted false positive.',beforeSnapshot:offer,afterSnapshot:updated,productId:CAR_MOVER_SCOPE.productId,moduleId:'platform-alerts',subjectType:'CarMoverPlatformOffer',subjectId:offer.id},ctx,tx);
-      });
-      reclassified++;
-    }
-    const messages=await this.prisma.communicationMessage.findMany({where:{companyId:ctx.companyId,direction:'inbound',channel:{in:['email','whatsapp']}},orderBy:{occurredAt:'desc'},take:200});
+    const result = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'car-mover-offer-analysis:' + ctx.companyId}, 0))`;
+      return this.analyzeRecentOffers(tx, ctx);
+    }, { maxWait: 10000, timeout: 60000 });
+    if (this.pilot) await this.pilot.recordGmailAnalysis(ctx, result.telemetry);
+    return result.analysis;
+  }
+
+  private async analyzeRecentOffers(db: Prisma.TransactionClient, ctx: RequestContext) {
+    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+    const reclassified = 0;
+    const messages = await db.communicationMessage.findMany({
+      where: { companyId: ctx.companyId, direction: 'inbound', channel: { in: ['email', 'whatsapp'] }, occurredAt: { gte: cutoff } },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }],
+      take: 200,
+    });
     let created=0,updated=0,duplicates=0,gmailProcessed=0,gmailRelevant=0,gmailCreated=0,gmailDuplicates=0,gmailParsingErrors=0;
     for(const message of messages){
+      if (!isActionableOfferMessage(message, cutoff)) continue;
       if(message.provider==='gmail')gmailProcessed++;
       let parsed:ReturnType<typeof parsePlatformOffer>;
       try{parsed=parsePlatformOffer(`${message.subject??''}\n${message.bodyText}`,message.provider,message.fromAddress);}catch{if(message.provider==='gmail')gmailParsingErrors++;continue;}
       if(!parsed.isOffer)continue;
       if(message.provider==='gmail')gmailRelevant++;
       const rawMessageSha256=createHash('sha256').update(`${message.subject??''}\n${message.bodyText}`).digest('hex');
-      const correlatedOffer=await this.prisma.carMoverPlatformOffer.findFirst({where:{companyId:ctx.companyId,status:{in:['NEW','REVIEWED']},OR:[...(parsed.externalReference?[{platformName:parsed.platformName,externalReference:parsed.externalReference}]:[]),{rawMessageSha256}]},orderBy:{updatedAt:'desc'}});
+      const correlatedOffer=await db.carMoverPlatformOffer.findFirst({where:{companyId:ctx.companyId,createdAt:{gte:cutoff},OR:[...(parsed.externalReference?[{platformName:parsed.platformName,externalReference:parsed.externalReference,analysis:{path:['sourceAddressHash'],equals:parsed.analysis.sourceAddressHash}}]:[]),{rawMessageSha256}]},orderBy:{updatedAt:'desc'}});
       if(correlatedOffer){
-        const correlatedSource=await this.prisma.communicationMessage.findFirst({where:{id:correlatedOffer.sourceMessageId,companyId:ctx.companyId}});
+        if (!['NEW', 'REVIEWED'].includes(correlatedOffer.status)) { duplicates++; if(message.provider==='gmail')gmailDuplicates++; continue; }
+        const correlatedSource=await db.communicationMessage.findFirst({where:{id:correlatedOffer.sourceMessageId,companyId:ctx.companyId}});
+        if (!correlatedSource || !isActionableOfferMessage(correlatedSource, cutoff)) { duplicates++; continue; }
         const correlation=classifyOfferCorrelation(correlatedOffer.rawMessageSha256,correlatedSource?.occurredAt,message.occurredAt,rawMessageSha256);
         if(correlation!=='UPDATE'){duplicates++;if(message.provider==='gmail')gmailDuplicates++;continue;}
-        await this.prisma.$transaction(async tx=>{
-          const next=await tx.carMoverPlatformOffer.update({where:{id:correlatedOffer.id},data:{sourceMessageId:message.id,channel:message.channel,pickupLabel:parsed.pickupLabel,destinationLabel:parsed.destinationLabel,pickupAt:parsed.pickupAt,vehicleDescription:parsed.vehicleDescription,offeredAmount:parsed.offeredAmount?new Prisma.Decimal(parsed.offeredAmount):null,currencyCode:parsed.currencyCode??null,estimatedKm:parsed.estimatedKm??null,score:parsed.score,extractionConfidence:parsed.confidence,analysis:{...parsed.analysis,correlatedUpdate:true,previousSourceMessageId:correlatedOffer.sourceMessageId} as Prisma.InputJsonValue,rawMessageSha256,version:{increment:1}}});
-          await this.appendOfferEvent(tx,next.id,next.version,'CAR_MOVER_PLATFORM_OFFER_UPDATED',{sourceMessageId:message.id,previousSourceMessageId:correlatedOffer.sourceMessageId,platformName:next.platformName,externalReference:next.externalReference,changedInput:true},ctx);
-          await this.audit.create({actionCode:'car-mover-platform-offer-updated',entityType:'CarMoverPlatformOffer',entityId:next.id,reason:'A newer source message changed an already correlated offer.',beforeSnapshot:correlatedOffer,afterSnapshot:next,productId:CAR_MOVER_SCOPE.productId,moduleId:'platform-alerts',subjectType:'CarMoverPlatformOffer',subjectId:next.id},ctx,tx);
-        });
+          const next=await db.carMoverPlatformOffer.update({where:{id:correlatedOffer.id},data:{sourceMessageId:message.id,channel:message.channel,pickupLabel:parsed.pickupLabel,destinationLabel:parsed.destinationLabel,pickupAt:parsed.pickupAt,vehicleDescription:parsed.vehicleDescription,offeredAmount:parsed.offeredAmount?new Prisma.Decimal(parsed.offeredAmount):null,currencyCode:parsed.currencyCode??null,estimatedKm:parsed.estimatedKm??null,score:parsed.score,extractionConfidence:parsed.confidence,analysis:{...parsed.analysis,correlatedUpdate:true,previousSourceMessageId:correlatedOffer.sourceMessageId} as Prisma.InputJsonValue,rawMessageSha256,version:{increment:1}}});
+          await this.appendOfferEvent(db,next.id,next.version,'CAR_MOVER_PLATFORM_OFFER_UPDATED',{sourceMessageId:message.id,previousSourceMessageId:correlatedOffer.sourceMessageId,platformName:next.platformName,externalReference:next.externalReference,changedInput:true},ctx);
+          await this.audit.create({actionCode:'car-mover-platform-offer-updated',entityType:'CarMoverPlatformOffer',entityId:next.id,reason:'A newer source message changed an already correlated offer.',beforeSnapshot:correlatedOffer,afterSnapshot:next,productId:CAR_MOVER_SCOPE.productId,moduleId:'platform-alerts',subjectType:'CarMoverPlatformOffer',subjectId:next.id},ctx,db);
         updated++;
         continue;
       }
-      const existing=await this.prisma.carMoverPlatformOffer.findUnique({where:{companyId_sourceMessageId:{companyId:ctx.companyId,sourceMessageId:message.id}}});
+      const existing=await db.carMoverPlatformOffer.findUnique({where:{companyId_sourceMessageId:{companyId:ctx.companyId,sourceMessageId:message.id}}});
       if(existing){duplicates++;if(message.provider==='gmail')gmailDuplicates++;continue;}
-      await this.prisma.$transaction(async tx=>{
-        const offer=await tx.carMoverPlatformOffer.create({data:{companyId:ctx.companyId,sourceMessageId:message.id,channel:message.channel,platformName:parsed.platformName,externalReference:parsed.externalReference,pickupLabel:parsed.pickupLabel,destinationLabel:parsed.destinationLabel,pickupAt:parsed.pickupAt,vehicleDescription:parsed.vehicleDescription,offeredAmount:parsed.offeredAmount?new Prisma.Decimal(parsed.offeredAmount):undefined,currencyCode:parsed.currencyCode,estimatedKm:parsed.estimatedKm,score:parsed.score,extractionConfidence:parsed.confidence,analysis:parsed.analysis as Prisma.InputJsonValue,rawMessageSha256}});
-        const event=await this.appendOfferEvent(tx,offer.id,0,'CAR_MOVER_PLATFORM_OFFER_EXTRACTED',{sourceMessageId:message.id,channel:message.channel,platformName:offer.platformName,score:offer.score,confidence:offer.extractionConfidence},ctx);
-        await this.audit.create({actionCode:'car-mover-platform-offer-extracted',entityType:'CarMoverPlatformOffer',entityId:offer.id,reason:'Inbound platform alert extracted for human review.',afterSnapshot:{...offer,rawMessageSha256:offer.rawMessageSha256},productId:CAR_MOVER_SCOPE.productId,moduleId:'platform-alerts',subjectType:'CarMoverPlatformOffer',subjectId:offer.id},ctx,tx);
+        const offer=await db.carMoverPlatformOffer.create({data:{companyId:ctx.companyId,sourceMessageId:message.id,channel:message.channel,platformName:parsed.platformName,externalReference:parsed.externalReference,pickupLabel:parsed.pickupLabel,destinationLabel:parsed.destinationLabel,pickupAt:parsed.pickupAt,vehicleDescription:parsed.vehicleDescription,offeredAmount:parsed.offeredAmount?new Prisma.Decimal(parsed.offeredAmount):undefined,currencyCode:parsed.currencyCode,estimatedKm:parsed.estimatedKm,score:parsed.score,extractionConfidence:parsed.confidence,analysis:parsed.analysis as Prisma.InputJsonValue,rawMessageSha256}});
+        const event=await this.appendOfferEvent(db,offer.id,0,'CAR_MOVER_PLATFORM_OFFER_EXTRACTED',{sourceMessageId:message.id,channel:message.channel,platformName:offer.platformName,score:offer.score,confidence:offer.extractionConfidence},ctx);
+        await this.audit.create({actionCode:'car-mover-platform-offer-extracted',entityType:'CarMoverPlatformOffer',entityId:offer.id,reason:'Inbound platform alert extracted for human review.',afterSnapshot:{...offer,rawMessageSha256:offer.rawMessageSha256},productId:CAR_MOVER_SCOPE.productId,moduleId:'platform-alerts',subjectType:'CarMoverPlatformOffer',subjectId:offer.id},ctx,db);
         void event;
-      });
       created++;
       if(message.provider==='gmail')gmailCreated++;
     }
-    if(this.pilot){const totalGmail=await this.prisma.communicationMessage.count({where:{companyId:ctx.companyId,direction:'inbound',channel:'email',provider:'gmail'}});await this.pilot.recordGmailAnalysis(ctx,{processed:gmailProcessed,relevant:gmailRelevant,created:gmailCreated,duplicates:gmailDuplicates,parsingErrors:gmailParsingErrors,backlog:Math.max(0,totalGmail-gmailProcessed)});}
-    return {scanned:messages.length,created,updated,duplicates,reclassified,automaticAcceptance:false};
+    const totalGmail = await db.communicationMessage.count({ where: { companyId: ctx.companyId, direction: 'inbound', channel: 'email', provider: 'gmail', occurredAt: { gte: cutoff } } });
+    return {
+      analysis: { scanned: messages.length, created, updated, duplicates, reclassified, automaticAcceptance: false },
+      telemetry: { processed: gmailProcessed, relevant: gmailRelevant, created: gmailCreated, duplicates: gmailDuplicates, parsingErrors: gmailParsingErrors, backlog: Math.max(0, totalGmail - gmailProcessed) },
+    };
   }
 
   async listOffers(ctx:RequestContext){this.authorize(ctx);return this.prisma.carMoverPlatformOffer.findMany({where:{companyId:ctx.companyId},orderBy:[{status:'asc'},{score:'desc'},{createdAt:'desc'}]});}
@@ -224,23 +228,65 @@ export class CarMoverService {
   }
 }
 
-export function parsePlatformOffer(text:string,provider:string,from:string){
-  const compact=text.replace(/\r/g,'').trim();
-  const platformName=/onlogist/i.test(compact)?'Onlogist':/mocca/i.test(compact)?'MOCCA':provider==='gmail'?'Gmail alert':provider.includes('whatsapp')?'WhatsApp alert':from;
-  const route=compact.match(/(?:from|de la|von)\s+([^\n,;]+?)\s+(?:to|la|nach)\s+([^\n,;]+)/i)??compact.match(/([^\n,;]{2,80})\s*(?:→|->)\s*([^\n,;]{2,80})/);
-  const amount=compact.match(/(?:€|eur\s*)\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*(?:€|eur)/i);
-  const km=compact.match(/(\d{1,5})\s*km\b/i);
-  const reference=compact.match(/(?:order|auftrag|comand[aă]|ref(?:erence)?)\b[\s:#-]+([a-z0-9-]{3,40})/i);
-  const vehicle=compact.match(/(?:vehicle|fahrzeug|vehicul)[\s:=-]+([^\n,;]{2,120})/i);
-  const signals=[Boolean(route),Boolean(amount),Boolean(reference),Boolean(vehicle),/pickup|abholung|preluare|delivery|livrare|transport|curs[ăa]/i.test(compact)];
-  const confidence=Math.min(100,signals.filter(Boolean).length*20);
-  const score=Math.min(100,(route?35:0)+(amount?25:0)+(km?15:0)+(vehicle?15:0)+(reference?10:0));
-  const currencyCode=amount?'EUR':undefined;
-  const offeredAmount=amount?String(amount[1]??amount[2]).replace(',','.'):undefined;
-  const isOffer=Boolean(route)&&(Boolean(amount)||Boolean(vehicle)||Boolean(reference));
-  const vehicleDescription=vehicle?.[1]?.trim();
-  const routingPolicy=routingPolicyFor(classifyCarMoverVehicle(vehicleDescription));
-  return {isOffer,platformName,externalReference:reference?.[1],pickupLabel:route?.[1]?.trim(),destinationLabel:route?.[2]?.trim(),pickupAt:undefined,vehicleDescription,offeredAmount,currencyCode,estimatedKm:km?Number(km[1]):undefined,score,confidence,analysis:{contractVersion:'car-mover-offer-analysis.v1',signals:{route:Boolean(route),amount:Boolean(amount),distance:Boolean(km),vehicle:Boolean(vehicle),reference:Boolean(reference)},reason:score>=70?'Date suficiente pentru evaluare umană.':'Ofertă incompletă; necesită verificare.',automaticDecision:false,sourceProvider:provider,sourceAddressHash:createHash('sha256').update(from.toLowerCase()).digest('hex'),routingPolicy,unknownIsNotZero:true,unknownIsNotSafe:true,unknownIsNotPass:true}};
+
+export function isActionableOfferMessage(message: { direction: string; occurredAt: Date; metadata?: Prisma.JsonValue | null; bodyText: string }, cutoff: Date) {
+  const metadata = message.metadata ? jsonRecord(message.metadata) : {};
+  return message.direction === 'inbound' && message.occurredAt >= cutoff &&
+    metadata.anonymized !== true && metadata.legalHold !== true && metadata.retentionHold !== true &&
+    metadata.hold !== true && metadata.hold !== 'HOLD' && message.bodyText !== '[deleted]';
+}
+
+function offerNumber(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const compact = value.replace(/[\s\u00a0]/g, '');
+  if (!/^(?:\d+|\d{1,3}(?:[.,]\d{3})+)(?:[.,]\d{1,2})?$/.test(compact)) return undefined;
+  const decimal = compact.match(/[.,](\d{1,2})$/);
+  const whole = decimal ? compact.slice(0, -decimal[0].length) : compact;
+  return whole.replace(/[.,]/g, '') + (decimal ? '.' + decimal[1] : '');
+}
+
+function offerLocation(value: string | undefined) {
+  return value?.split(/\s+(?=(?:vehicle|fahrzeug|vehicul|offer|preis|price|amount|auftrag|order|pickup|abholung)\b|\d[\d.,]*\s*(?:EUR|\u20ac|km))/i)[0]?.replace(/^(?:route|strecke|ruta)\s*:\s*/i, '').trim();
+}
+
+export function parsePlatformOffer(text: string, provider: string, from: string) {
+  const compact = text.replace(/\r/g, '').replace(/\u00a0/g, ' ').trim();
+  const platformName = /onlogist/i.test(compact + ' ' + from) ? 'Onlogist' : /mocca/i.test(compact + ' ' + from) ? 'MOCCA' : provider === 'gmail' ? 'Gmail alert' : provider.includes('whatsapp') ? 'WhatsApp alert' : from.slice(0, 80);
+  const route = compact.match(/(?:from|de la|von)\s+([^\n,;]+?)\s+(?:to|la|nach)\s+([^\n,;]+)/i)
+    ?? compact.match(/([^\n,;]{2,80}?)\s*(?:\u2192|->)\s*([^\n,;]{2,80})/);
+  const pickupField = compact.match(/^(?:pickup(?: location)?|abhol(?:ung|ort)|preluare|incarcare|\u00eenc\u0103rcare)\s*[:=-]\s*([^\n;]+)/im);
+  const deliveryField = compact.match(/^(?:delivery(?: location)?|destination|ziel(?:ort)?|lieferort|livrare|descarcare|desc\u0103rcare)\s*[:=-]\s*([^\n;]+)/im);
+  const pickupLabel = offerLocation(route?.[1] ?? pickupField?.[1]);
+  const destinationLabel = offerLocation(route?.[2] ?? deliveryField?.[1]);
+  const hasRoute = Boolean(pickupLabel && destinationLabel && pickupLabel.toLowerCase() !== destinationLabel.toLowerCase());
+  const amount = compact.match(/(?:\u20ac|\bEUR)\s*([0-9][0-9., ]*)|([0-9][0-9., ]*)\s*(?:\u20ac|\bEUR\b)/i);
+  const offeredAmount = offerNumber(amount?.[1] ?? amount?.[2]);
+  const km = compact.match(/\b(\d+(?:[.,]\d{3})*)\s*km\b/i);
+  const estimatedKm = km ? Number(offerNumber(km[1])) : undefined;
+  const reference = compact.match(/(?:order|auftrag|comand[a\u0103]|ref(?:erence)?)\b[\s:#-]+([a-z0-9-]{3,40})/i);
+  const vehicle = compact.match(/(?:vehicle|fahrzeug|vehicul)\s*[:=-]\s*([^\n,;]{2,120})/i)
+    ?? compact.match(/(?:vehicle|fahrzeug|vehicul)\s+([^\n,;]{2,120})/i);
+  const vehicleDescription = vehicle?.[1]?.split(/\s+(?=(?:offer|preis|price|amount)\b|\d[\d.,]*\s*(?:EUR|\u20ac|km))/i)[0]?.trim();
+  const transport = /\b(?:transport|\u00fcberf\u00fchrung|ueberfuehrung|vehicle|fahrzeug|vehicul|pickup|abholung|preluare|livrare|curs[\u0103a])\b/i.test(compact);
+  const irrelevant = /\b(?:invoice|rechnung|factur[\u0103a]|receipt|newsletter|account statement|security alert|password reset)\b/i.test(compact.split('\n')[0] ?? '') ||
+    /\[AGM (?:ALERT|RECOVERY)\]/i.test(compact);
+  const isOffer = hasRoute && !irrelevant && (transport || platformName === 'Onlogist' || platformName === 'MOCCA') &&
+    Boolean(offeredAmount || vehicleDescription || reference);
+  const signals = [hasRoute, Boolean(offeredAmount), Boolean(reference), Boolean(vehicleDescription), transport];
+  const confidence = Math.min(100, signals.filter(Boolean).length * 20);
+  const score = (hasRoute ? 35 : 0) + (offeredAmount ? 25 : 0) + (estimatedKm !== undefined ? 15 : 0) + (vehicleDescription ? 15 : 0) + (reference ? 10 : 0);
+  const routingPolicy = routingPolicyFor(classifyCarMoverVehicle(vehicleDescription));
+  return {
+    isOffer, platformName, externalReference: reference?.[1], pickupLabel, destinationLabel, pickupAt: undefined,
+    vehicleDescription, offeredAmount, currencyCode: offeredAmount ? 'EUR' : undefined, estimatedKm, score, confidence,
+    analysis: {
+      contractVersion: 'car-mover-offer-analysis.v1',
+      signals: { route: hasRoute, amount: Boolean(offeredAmount), distance: estimatedKm !== undefined, vehicle: Boolean(vehicleDescription), reference: Boolean(reference) },
+      reason: score >= 70 ? 'Date suficiente pentru evaluare umană.' : 'Ofertă incompletă; necesită verificare.',
+      automaticDecision: false, sourceProvider: provider, sourceAddressHash: createHash('sha256').update(from.toLowerCase()).digest('hex'),
+      routingPolicy, unknownIsNotZero: true, unknownIsNotSafe: true, unknownIsNotPass: true,
+    },
+  };
 }
 
 export function classifyOfferCorrelation(existingHash:string,existingTimestamp:Date|undefined,incomingTimestamp:Date,incomingHash:string):'DUPLICATE'|'OUTDATED_DUPLICATE'|'UPDATE'{

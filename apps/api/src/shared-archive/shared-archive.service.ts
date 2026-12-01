@@ -60,6 +60,21 @@ export class SharedArchiveService {
       .map(({ record }) => minimalRecord(record));
   }
 
+  async get(ctx: RequestContext, id: string) {
+    this.authorizeIdentity(ctx);
+    return minimalRecord(await this.ownedActive(ctx, id));
+  }
+
+  async listNamespace(ctx: RequestContext, namespace: string) {
+    this.authorizeIdentity(ctx);
+    const records = await this.prisma.agmSharedArchiveRecord.findMany({
+      where: { companyId: ctx.companyId, ownerUserId: ctx.userId, namespace,
+        revokedAt: null, deletedAt: null },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 40,
+    });
+    return records.map(minimalRecord);
+  }
+
   async revoke(ctx: RequestContext, id: string, reason: string) {
     this.authorizeIdentity(ctx);
     const record = await this.ownedActive(ctx, id);

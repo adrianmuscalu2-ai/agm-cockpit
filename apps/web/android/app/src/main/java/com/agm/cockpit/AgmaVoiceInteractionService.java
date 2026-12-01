@@ -21,8 +21,7 @@ public final class AgmaVoiceInteractionService extends VoiceInteractionService {
         super.onReady();
         active = this;
         setDisabledShowContext(
-            VoiceInteractionSession.SHOW_WITH_ASSIST
-                | VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+            VoiceInteractionSession.SHOW_WITH_SCREENSHOT
         );
         Log.i(TAG, "AGMa digital-assistant authority is ready after explicit owner selection");
     }

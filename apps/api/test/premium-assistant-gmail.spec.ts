@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { GmailCommunicationProvider, GmailProviderError } from '../src/communications/providers/gmail.provider';
-import { classifyGmailIntent, composeGmailAnswer, composeGmailAnswerForUser, detectGmailContentLanguage } from '../src/premium-assistant/premium-assistant-gmail.service';
+import { classifyGmailIntent, composeGmailAnswer, composeGmailAnswerForUser } from '../src/premium-assistant/premium-assistant-gmail.service';
 import { PremiumAssistantService } from '../src/premium-assistant/premium-assistant.service';
 
 const user = { userId: 'user-1', companyId: 'tenant-1', roles: ['PREMIUM_ACCESS'], requestId: 'request-1', correlationId: 'correlation-1' };
@@ -74,6 +74,29 @@ describe('Premium Assistant Gmail capability', () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it('keeps translated-language Gmail excerpts away from the external translator', async () => {
+    const providerFetch = jest.spyOn(global, 'fetch');
+    const gmail = {
+      configured: () => true,
+      retrieve: jest.fn().mockResolvedValue({
+        intent: classifyGmailIntent(request.confirmedText)!,
+        messages: [message],
+        sources: [source],
+      }),
+    };
+    const translation = { translateText: jest.fn() };
+    const service = new PremiumAssistantService(
+      { get: () => 'unused-openai-key' } as any,
+      undefined, undefined, gmail as any, approvedGuardian() as any, translation as any,
+    );
+
+    const result = await service.respond(user, { ...request, language: 'de' });
+
+    expect(result.toolTrace?.status).toBe('SUCCESS');
+    expect(translation.translateText).not.toHaveBeenCalled();
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it('fails closed with an explicit Gmail response and never invokes model or web', async () => {
     const providerFetch = jest.spyOn(global, 'fetch');
     const gmail = { configured: () => true, retrieve: jest.fn().mockRejectedValue(new GmailProviderError('AUTHORIZATION_FAILED', 401)) };
@@ -112,45 +135,23 @@ describe('Premium Assistant Gmail capability', () => {
     expect(result).not.toContain('private-id');
   });
 
-  it('translates a foreign Gmail summary into the active language with minimized private egress', async () => {
+  it('renders a foreign Gmail summary in its source language with a localized interface', () => {
     const german = {
       ...message,
-      subject: 'Bestätigung für dispatch@example.test',
-      bodyText: 'Die Lieferung ist morgen; Telefon +49 711 1234567 und VIN WDB12345678901234 bleiben unverändert. Bitte halten Sie die Unterlagen bereit.',
+      subject: 'Best?tigung der Lieferung',
+      bodyText: 'Die Lieferung ist morgen und die Unterlagen sind bereit.',
     };
-    const translation = {
-      translateText: jest.fn(async ({ text }: { text: string }) => ({
-        text: text.includes('Bestätigung')
-          ? 'Confirmarea pentru [AGM_PRIVATE_0]'
-          : 'Livrarea este mâine; telefon [AGM_PRIVATE_0] și VIN [AGM_PRIVATE_1] rămân neschimbate. Pregătiți documentele.',
-        available: true,
-        provider: 'openai' as const,
-      })),
-    };
-    const result = await composeGmailAnswerForUser({
+    const result = composeGmailAnswerForUser({
       intent: { operation: 'LATEST_FROM', gmailQuery: '', maxMessages: 1 }, messages: [german], sources: [],
-    }, 'ro', translation);
-
-    expect(detectGmailContentLanguage(`${german.subject}\n${german.bodyText}`, 'ro')).toBe('de');
-    expect(result.translation).toMatchObject({ status: 'SUCCESS', sourceLanguages: ['de'], targetLanguage: 'ro', provider: 'openai' });
-    expect(result.text).toContain('Confirmarea pentru dispatch@example.test');
-    expect(result.text).toContain('livrarea este mâine');
-    expect(result.text).toContain('dispatch@example.test');
-    expect(result.text).toContain('+49 711 1234567');
-    expect(result.text).toContain('WDB12345678901234');
-    expect(result.text).not.toContain('Die Lieferung');
-    expect(translation.translateText).toHaveBeenCalledTimes(2);
-    for (const [{ text }] of translation.translateText.mock.calls) {
-      expect(text.length).toBeLessThanOrEqual(420);
-      expect(text).not.toMatch(/https?:\/\/|gmail:message:|GMAIL-/i);
-      expect(text).not.toContain('dispatch@example.test');
-      expect(text).not.toContain('+49 711 1234567');
-      expect(text).not.toContain('WDB12345678901234');
-    }
+    }, 'ro');
+    expect(result.translation).toMatchObject({ status: 'UNAVAILABLE', sourceLanguages: ['de'], targetLanguage: 'ro', provider: 'unavailable' });
+    expect(result.text).toContain('Best?tigung der Lieferung');
+    expect(result.text).toMatch(/die Lieferung/i);
   });
 });
 
 describe('Gmail provider OAuth continuity', () => {
+  const allow = async (ids: readonly string[]) => ids;
   afterEach(() => jest.restoreAllMocks());
 
   it('refreshes and retries once after a 401 access-token failure', async () => {
@@ -161,7 +162,7 @@ describe('Gmail provider OAuth continuity', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'access-two', expires_in: 3600 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ messages: [] }), { status: 200 }));
 
-    await expect(new GmailCommunicationProvider(config).searchInbox('from:Onlogist', 1)).resolves.toEqual([]);
+    await expect(new GmailCommunicationProvider(config).searchInbox('from:Onlogist', 1, allow)).resolves.toEqual([]);
 
     expect(providerFetch).toHaveBeenCalledTimes(4);
     expect(String(providerFetch.mock.calls[0]![0])).toBe('https://oauth2.googleapis.com/token');
@@ -177,8 +178,8 @@ describe('Gmail provider OAuth continuity', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'access-two', expires_in: 3600 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ messages: [] }), { status: 200 }));
 
-    await new GmailCommunicationProvider(config).searchInbox('', 1);
-    await new GmailCommunicationProvider(config).searchInbox('', 1);
+    await new GmailCommunicationProvider(config).searchInbox('', 1, allow);
+    await new GmailCommunicationProvider(config).searchInbox('', 1, allow);
 
     expect(providerFetch.mock.calls.filter(([url]) => String(url) === 'https://oauth2.googleapis.com/token')).toHaveLength(2);
   });
@@ -186,7 +187,7 @@ describe('Gmail provider OAuth continuity', () => {
   it('classifies a revoked refresh token as an authorization failure', async () => {
     const config = new ConfigService({ GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_OAUTH_CLIENT_ID:'client-id',GMAIL_OAUTH_CLIENT_SECRET:'client-secret',GMAIL_OAUTH_REFRESH_TOKEN:'revoked-refresh-token' });
     jest.spyOn(global,'fetch').mockResolvedValueOnce(new Response(JSON.stringify({error:'invalid_grant'}),{status:400}));
-    await expect(new GmailCommunicationProvider(config).searchInbox('',1)).rejects.toMatchObject({code:'AUTHORIZATION_FAILED',reason:'invalid_grant'});
+    await expect(new GmailCommunicationProvider(config).searchInbox('', 1, allow)).rejects.toMatchObject({code:'AUTHORIZATION_FAILED',reason:'invalid_grant'});
   });
 
   it('recovers automatically after temporary network loss without Google reauthorization', async () => {
@@ -196,8 +197,8 @@ describe('Gmail provider OAuth continuity', () => {
       .mockRejectedValueOnce(new TypeError('network offline'))
       .mockResolvedValueOnce(new Response(JSON.stringify({access_token:'recovered-access',expires_in:3600}),{status:200}))
       .mockResolvedValueOnce(new Response(JSON.stringify({messages:[]}),{status:200}));
-    await expect(provider.searchInbox('',1)).rejects.toMatchObject({code:'NETWORK_UNAVAILABLE'});
-    await expect(provider.searchInbox('',1)).resolves.toEqual([]);
+    await expect(provider.searchInbox('', 1, allow)).rejects.toMatchObject({code:'NETWORK_UNAVAILABLE'});
+    await expect(provider.searchInbox('', 1, allow)).resolves.toEqual([]);
     expect(providerFetch).toHaveBeenCalledTimes(3);
   });
 
@@ -209,7 +210,7 @@ describe('Gmail provider OAuth continuity', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({access_token:'fresh-access',expires_in:3600}),{status:200}))
       .mockResolvedValueOnce(new Response(JSON.stringify({messages:[]}),{status:200}));
     const provider = new GmailCommunicationProvider(config);
-    await provider.searchInbox('',1); await provider.searchInbox('',1);
+    await provider.searchInbox('', 1, allow); await provider.searchInbox('', 1, allow);
     expect(providerFetch.mock.calls.filter(([url])=>String(url)==='https://oauth2.googleapis.com/token')).toHaveLength(2);
   });
 });

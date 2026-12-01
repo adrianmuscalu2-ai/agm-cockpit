@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { gmailReadGate } from '../communications/gmail-replay-suppression';
 import { GmailCommunicationProvider, GmailProviderError, type GmailInboxMessage } from '../communications/providers/gmail.provider';
 import type { AssistantSourceReference, GmailActionContext } from './premium-assistant.contract';
 import type { TranslationLanguage } from '../translation/dto/translate-text.dto';
@@ -24,25 +26,23 @@ export type GmailAnswerTranslationTrace = {
   provider: 'openai' | 'unavailable' | 'none';
 };
 
-type TranslationGateway = {
-  translateText(input: { text: string; sourceLanguage: TranslationLanguage; targetLanguage: TranslationLanguage }): Promise<{
-    text: string; available: boolean; provider: 'openai' | 'unavailable';
-  }>;
-};
-
 @Injectable()
 export class PremiumAssistantGmailService {
-  constructor(private readonly gmail: GmailCommunicationProvider) {}
+  constructor(private readonly gmail: GmailCommunicationProvider, private readonly prisma: PrismaService) {}
 
   configured() {
     return this.gmail.configured();
   }
 
-  async retrieve(text: string): Promise<GmailAssistantResult> {
+  async retrieve(text: string, companyId: string): Promise<GmailAssistantResult> {
     const intent = classifyGmailIntent(text);
     if (!intent) throw new Error('NOT_A_GMAIL_INTENT');
-    const retrieved = await this.gmail.searchInbox(intent.gmailQuery, intent.maxMessages);
-    const messages = intent.operation === 'LIST_TODAY' ? retrieved.filter((message) => isTodayInBerlin(message.occurredAt)) : retrieved;
+    const allowedIds = gmailReadGate(this.prisma, companyId);
+    await allowedIds([]);
+    const retrieved = await this.gmail.searchInbox(intent.gmailQuery, intent.maxMessages, allowedIds);
+    const stillAllowed = new Set(await allowedIds(retrieved.map(message => message.id)));
+    const visible = retrieved.filter(message => stillAllowed.has(message.id));
+    const messages = intent.operation === 'LIST_TODAY' ? visible.filter((message) => isTodayInBerlin(message.occurredAt)) : visible;
     return { intent, messages, sources: messages.map(gmailSourceReference), actionContext: messages[0] ? extractGmailActionContext(messages[0]) : null };
   }
 }
@@ -163,50 +163,18 @@ export function composeGmailAnswer(result: GmailAssistantResult, language: strin
   return renderGmailAnswer(result, language, visibleMessages(result.messages));
 }
 
-export async function composeGmailAnswerForUser(result: GmailAssistantResult, language: string, translation?: TranslationGateway) {
+export function composeGmailAnswerForUser(result: GmailAssistantResult, language: string) {
   const targetLanguage = translationLanguage(language);
   const summaries = visibleMessages(result.messages);
-  if (!summaries.length) {
-    return {
-      text: renderGmailAnswer(result, language, summaries),
-      translation: { status: 'NOT_REQUIRED', sourceLanguages: [], targetLanguage, provider: 'none' } satisfies GmailAnswerTranslationTrace,
-    };
-  }
-
-  const sourceLanguages = summaries.map((message) => detectGmailContentLanguage(`${message.subject}\n${message.summary}`, targetLanguage));
-  const requiresTranslation = sourceLanguages.some((sourceLanguage) => sourceLanguage !== targetLanguage);
-  if (!requiresTranslation) {
-    return {
-      text: renderGmailAnswer(result, language, summaries),
-      translation: { status: 'NOT_REQUIRED', sourceLanguages: uniqueLanguages(sourceLanguages), targetLanguage, provider: 'none' } satisfies GmailAnswerTranslationTrace,
-    };
-  }
-  if (!translation) {
-    return {
-      text: renderGmailAnswer(result, language, summaries),
-      translation: { status: 'UNAVAILABLE', sourceLanguages: uniqueLanguages(sourceLanguages), targetLanguage, provider: 'unavailable' } satisfies GmailAnswerTranslationTrace,
-    };
-  }
-
-  let unavailable = false;
-  const localizedMessages = await Promise.all(summaries.map(async (message, index) => {
-    const sourceLanguage = sourceLanguages[index]!;
-    if (sourceLanguage === targetLanguage) return message;
-    const [subject, summary] = await Promise.all([
-      translateField(message.subject, sourceLanguage, targetLanguage, translation, 180),
-      translateField(message.summary, sourceLanguage, targetLanguage, translation, 420),
-    ]);
-    unavailable ||= !subject.available || !summary.available;
-    return { ...message, subject: subject.text, summary: summary.text };
-  }));
-
+  const sourceLanguages = summaries.map(message => detectGmailContentLanguage(`${message.subject}\n${message.summary}`, targetLanguage));
+  const requiresTranslation = sourceLanguages.some(source => source !== targetLanguage);
   return {
-    text: renderGmailAnswer(result, language, localizedMessages),
+    text: renderGmailAnswer(result, language, summaries),
     translation: {
-      status: unavailable ? 'UNAVAILABLE' : 'SUCCESS',
+      status: requiresTranslation ? 'UNAVAILABLE' : 'NOT_REQUIRED',
       sourceLanguages: uniqueLanguages(sourceLanguages),
       targetLanguage,
-      provider: unavailable ? 'unavailable' : 'openai',
+      provider: requiresTranslation ? 'unavailable' : 'none',
     } satisfies GmailAnswerTranslationTrace,
   };
 }
@@ -235,36 +203,6 @@ function renderGmailAnswer(result: GmailAssistantResult, language: string, summa
     return localized(language, 'summary', messages.length, first, localizedSummaries.slice(1, 3));
   }
   return localized(language, result.intent.operation === 'LIST_TODAY' ? 'today' : 'recent', messages.length, first, localizedSummaries.slice(1, 3));
-}
-
-async function translateField(value: string, sourceLanguage: TranslationLanguage, targetLanguage: TranslationLanguage, translation: TranslationGateway, maximum: number) {
-  if (!value.trim()) return { text: value, available: true };
-  const protectedValue = protectPrivateTranslationValues(value.slice(0, maximum));
-  const result = await translation.translateText({ text: protectedValue.text, sourceLanguage, targetLanguage });
-  const restored = result.available ? restorePrivateTranslationValues(result.text, protectedValue.values) : null;
-  return restored?.trim()
-    ? { text: cleanVisibleText(restored, maximum), available: true }
-    : { text: value, available: false };
-}
-
-function protectPrivateTranslationValues(value: string) {
-  const values: string[] = [];
-  const text = value.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?:\+|00)?\d[\d ()/.-]{6,}\d|\b[A-HJ-NPR-Z0-9]{17}\b/gi, (match) => {
-    const token = `[AGM_PRIVATE_${values.length}]`;
-    values.push(match);
-    return token;
-  });
-  return { text, values };
-}
-
-function restorePrivateTranslationValues(value: string, values: string[]) {
-  let restored = value;
-  for (const [index, original] of values.entries()) {
-    const token = new RegExp(`\\[AGM_PRIVATE_${index}\\]`, 'gi');
-    if (!token.test(restored)) return null;
-    restored = restored.replace(token, original);
-  }
-  return restored;
 }
 
 function translationLanguage(language: string): TranslationLanguage {

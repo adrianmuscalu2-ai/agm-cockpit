@@ -30,7 +30,7 @@ export type DiscoveredAndroidApplication = {
 
 interface AgmCapabilityPlugin {
   getCapabilities(): Promise<NativeSnapshot>;
-  discoverApplications(): Promise<{ applications: DiscoveredAndroidApplication[] }>;
+  discoverApplications(options?: {includeIcons?:boolean}): Promise<{ applications: DiscoveredAndroidApplication[] }>;
   inspectApplication(options: { packageName: string }): Promise<DiscoveredAndroidApplication>;
 }
 
@@ -135,10 +135,10 @@ export async function getDeviceCapabilitySnapshot(options: { forceRefresh?: bool
   }
 }
 
-export async function discoverAndroidApplications(): Promise<DiscoveredAndroidApplication[]> {
+export async function discoverAndroidApplications(options: {includeIcons?:boolean} = {}): Promise<DiscoveredAndroidApplication[]> {
   if (Capacitor.getPlatform() !== 'android') return [];
   try {
-    const result = await nativeCapability.discoverApplications();
+    const result = await nativeCapability.discoverApplications(options);
     return Array.isArray(result.applications) ? result.applications : [];
   } catch {
     return [];

@@ -39,12 +39,12 @@ export class PremiumAssistantKnowledgeService {
       .sort((left, right) => right.score - left.score || left.entry.source.sourceId.localeCompare(right.entry.source.sourceId))
       .slice(0, MAX_EGRESS_SOURCES);
     const ranked = rankedEntries.map((item) => referenceAt(item.entry, now));
-    const allCurrent = ranked.length > 0 && ranked.every((source) => source.freshness.status === 'CURRENT');
+    const allCurrent = ranked.length > 0 && ranked.every((source, index) => source.freshness.status === 'CURRENT' && Boolean(relevantExcerpt(rankedEntries[index]!.entry.content, queryTerms)));
     const alwaysLive = /(?:^|[^a-z0-9])(weather|wetter|meteo|vreme|traffic|verkehr|trafic|price|preis|pret|opening|geoffnet|deschis)/i.test(normalize(question));
     const expiredMatch = ranked.some((source) => ['STALE', 'EXPIRED', 'INVALIDATED'].includes(source.freshness.status));
     return {
       sources: ranked,
-      requiresLiveSearch: alwaysLive || expiredMatch || (liveIntent && !allCurrent),
+      requiresLiveSearch: isGeneralPublicLookup(question) || alwaysLive || expiredMatch || (liveIntent && !allCurrent),
       context: rankedEntries.map((item, index) => {
         const source = ranked[index]!;
         const excerpt = relevantExcerpt(item.entry.content, queryTerms);
@@ -76,9 +76,15 @@ export class PremiumAssistantKnowledgeService {
   }
 
   storeAnswer(key: string, value: Omit<CachedAnswer, 'expiresAtMs'>, now = new Date()) {
+    // Do not extend stale evidence by dropping an expiry that is already in the past.
+    if (value.sources.some((source) => source.freshness.status !== 'CURRENT' || this.invalidated.has(source.sourceId))) {
+      this.answerCache.delete(key);
+      return;
+    }
     const sourceExpiry = value.sources.map((source) => Date.parse(source.freshness.expiresAt ?? '')).filter(Number.isFinite);
     const policyTtl = value.sources.some((source) => source.retrievalType === 'LIVE') ? LIVE_CACHE_TTL_MS : LIBRARY_CACHE_TTL_MS;
-    const expiresAtMs = Math.min(now.getTime() + policyTtl, ...sourceExpiry.filter((timestamp) => timestamp > now.getTime()));
+    const expiresAtMs = Math.min(now.getTime() + policyTtl, ...sourceExpiry);
+    if (expiresAtMs <= now.getTime()) { this.answerCache.delete(key); return; }
     this.answerCache.set(key, { ...value, expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : now.getTime() + policyTtl });
   }
 
@@ -117,9 +123,12 @@ export class PremiumAssistantKnowledgeService {
   refresh(sourceId: string, now = new Date()) {
     const source = this.library.source(sourceId);
     if (!source) throw new NotFoundException('Canonical source not found.');
+    for (const [key, cached] of this.answerCache) if (cached.sources.some((item) => item.sourceId === sourceId)) this.answerCache.delete(key);
     const next = this.indexSource(source);
     const index = this.index.findIndex((entry) => entry.source.sourceId === sourceId);
-    if (index >= 0) this.index[index] = next; else this.index.push(next);
+    if (!isCurrentApprovedSource(source)) {
+      if (index >= 0) this.index.splice(index, 1);
+    } else if (index >= 0) this.index[index] = next; else this.index.push(next);
     this.invalidated.delete(sourceId);
     return { sourceId, status: referenceAt(next, now).freshness.status, refreshedAt: now.toISOString() };
   }
@@ -239,7 +248,8 @@ function deduplicateReferences(sources: readonly AssistantSourceReference[]) {
 function semanticScore(query: Set<string>, source: Set<string>, requestedLanguage: string, sourceLanguage: string) {
   let score = 0;
   for (const term of query) if (source.has(term)) score += term.length > 6 ? 4 : 2;
-  if (sourceLanguage === requestedLanguage) score += 1;
+  // Language is a tie-breaker, never evidence of topical relevance.
+  if (score > 0 && requestedLanguage && sourceLanguage === requestedLanguage) score += 1;
   return score;
 }
 
@@ -361,4 +371,24 @@ export function isApprovedReviewStatus(value: string) {
   const approved = reviewStatus === 'APPROVED' || /(?:^|_)APPROVED(?:_|$)/.test(reviewStatus);
   const restricted = /NOT_APPROVED|NOT_AUTHORIZED|NOT_PROMOTED|PENDING|DRAFT|REVOKED|DENIED|REJECTED|SUSPENDED|EXPIRED/.test(reviewStatus);
   return approved && !restricted;
+}
+
+export function explicitlyRequestsPublicSearch(text: string) {
+  return /\b(?:cauta|verifica|consulta|search|check|look up|suche|prufe)\b.{0,60}\b(?:online|internet|web|surse publice|public sources)\b/.test(normalize(text));
+}
+
+export function isPublicAddressLookup(text: string) {
+  const value = normalize(text);
+  if (/\b(?:adresa mea|adresa de email|adresa de e-mail|my address|my email|meine adresse)\b/.test(value)) return false;
+  return /\b(?:adresa|address|anschrift|adresse)\b/.test(value)
+    && /\b(?:care|unde|da|dami|gaseste|cauta|vreau|what|where|find|give|suche|wo|welche)\b/.test(value);
+}
+
+/** Broad public-information intent routed through the shared live-search tool. */
+export function isGeneralPublicLookup(text: string) {
+  const value = normalize(text);
+  if (isPublicAddressLookup(value) || explicitlyRequestsPublicSearch(value)) return true;
+  const requestsFinding = /\b(?:cauta|gaseste|arata|recomanda|verifica|consulta|spune.?mi|da.?mi|find|search|show|recommend|check|look up|tell me|suche|finde|zeige|empfiehl|prufe)\b/.test(value);
+  const publicSubject = /\b(?:firma|companie|restaurant|parcare|service|atelier|statie|benzinarie|hotel|farmacie|spital|magazin|adresa|program|orar|telefon|site|website|ruta|drum|restrictii|vama|frontiera|taxa|maut|vreme|meteo|trafic|news|address|business|company|parking|workshop|garage|petrol|gas station|pharmacy|hospital|opening hours|timetable|road closure|restriction|border|toll|weather|traffic|news|anschrift|firma|parkplatz|werkstatt|tankstelle|oeffnungszeiten|verkehr|sperrung|maut)\b/.test(value);
+  return requestsFinding && publicSubject;
 }

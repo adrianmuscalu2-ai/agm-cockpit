@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createServer} from 'node:http';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+const require=createRequire(import.meta.url),{build}=createRequire(require.resolve('vite/package.json'))('esbuild');
+const root=new URL('../',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1');
+const unit=await build({stdin:{resolveDir:root,loader:'ts',contents:`export * from './src/application-access/transport-analysis'`},bundle:true,write:false,format:'esm',platform:'node'});
+const {analyzeTransportCapture,transportAnalysisRequest,transportScope}=await import('data:text/javascript;base64,'+Buffer.from(unit.outputFiles[0].text).toString('base64'));
+const capture={packageName:'de.myhammer.myhammerpartner',capturedAt:Date.now(),text:'Lieferung und Abholung: Test\nKontaktgebühr\n11,00 €\nElze (339 km)\n<img src=x onerror=alert(1)>',source:'ANDROID_ASSIST_STRUCTURE',status:'CAPTURED',truncated:false};
+assert.equal(analyzeTransportCapture(capture).contactFee,11);
+assert.equal(analyzeTransportCapture({...capture,packageName:'com.clicktrans',text:'Suzuki Burgman 650\nAUCTION_DETAILS_HEADER_TITLE\nNr. 13931719'}).title,'Suzuki Burgman 650');
+assert.match(analyzeTransportCapture(capture).warnings.join(' '),/nu venit/);
+assert.equal(analyzeTransportCapture({...capture,text:'Buget 250 EUR'}).contactFee,null);
+assert.throws(()=>analyzeTransportCapture({...capture,packageName:'com.bank.app'}));
+assert.throws(()=>analyzeTransportCapture({...capture,text:'x'.repeat(30001)}));
+assert.throws(()=>transportScope({getItem:()=>null}));
+assert.equal(transportAnalysisRequest([capture]).history.length,0);
+assert.ok(transportAnalysisRequest(Array(20).fill(capture)).transportSources.length<12000);
+const bundle=await build({stdin:{resolveDir:root,loader:'ts',contents:`import {renderTransportIntake,bindTransportIntake} from './src/application-access/transport-intake.runtime'; window.fixtureCapture=${JSON.stringify(capture)};window.setAccount=(sub)=>sessionStorage.setItem('agm.auth.accessToken','.'+btoa(JSON.stringify({sub,companyId:'test'}))+'.');window.setAccount('one');window.mount=()=>{window.bound?.dispose();document.body.innerHTML=renderTransportIntake();window.bound=bindTransportIntake(document.body,async(req)=>{window.analysisRequest=req;return 'Analiză sintetică, fără acțiuni';});};window.mount();`},bundle:true,write:false,format:'esm',plugins:[{name:'native-fixture',setup(b){b.onResolve({filter:/^@capacitor\/core$/},a=>({path:a.path,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const Capacitor={getPlatform:()=> 'android'};export const registerPlugin=()=>({configure:async o=>{window.enabled=o.enabled;return {enabled:o.enabled}},acknowledge:async()=>{window.pending=false;},takeContext:async()=>{if(window.pending){return window.fixtureCapture;}return {status:'NO_PENDING_CONTEXT'}}});`}));}}]});
+const server=createServer((req,res)=>{res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>button{max-width:100%;min-height:44px}</style><body><script type="module">'+bundle.outputFiles[0].text+'</script>');});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true}),page=await browser.newPage({viewport:{width:384,height:832}});
+try{
+ await page.goto(`http://127.0.0.1:${server.address().port}`);
+ await page.locator('[data-transport-enable]').click();await page.waitForFunction(()=>window.enabled===true);
+ await page.evaluate(()=>window.pending=true);await page.locator('[data-transport-refresh]').click();await page.waitForFunction(()=>document.querySelectorAll('article').length===1);
+ assert.equal(await page.locator('img').count(),0);
+ await page.locator('[data-transport-analyze]').click();await page.waitForFunction(()=>window.analysisRequest);
+ assert.ok((await page.locator('[data-transport-analysis]').textContent()).includes('sintetic'));
+ await page.evaluate(()=>window.mount());assert.equal(await page.locator('article').count(),1);
+ await page.evaluate(()=>{window.setAccount('two');window.mount();});assert.equal(await page.locator('article').count(),0);
+ await page.evaluate(()=>{window.setAccount('one');window.mount();});assert.equal(await page.locator('article').count(),1);
+ await page.locator('[data-transport-clear]').click();assert.equal(await page.locator('article').count(),0);
+ await page.locator('[data-transport-disable]').click();await page.waitForFunction(()=>window.enabled===false);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ const result={status:'PASS',scope:'REAL_WEB_CODE_SYNTHETIC_NATIVE_AND_ANALYSIS',checks:['contact_fee_not_income','reject_non_transport','bounded_sources','authentication_required','account_isolation','persistence','escaped_external_text','explicit_analysis','clear','disable','mobile_layout'],browserPluginStatus:'PASS',browserSessionStatus:'PASS',targetPageStatus:'PASS',integratedBrowserControlStatus:'OPTIONAL_EVIDENCE_UNAVAILABLE'};
+ await mkdir(new URL('../../../evidence/agma-transport-intake-20261130/',import.meta.url),{recursive:true});await writeFile(new URL('../../../evidence/agma-transport-intake-20261130/tests.json',import.meta.url),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}finally{await browser.close();server.close();}

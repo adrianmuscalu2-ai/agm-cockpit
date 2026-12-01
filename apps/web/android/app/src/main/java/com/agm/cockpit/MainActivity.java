@@ -18,6 +18,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(AgmAudioPlugin.class);
+        registerPlugin(AgmaReminderPlugin.class);
+        registerPlugin(AgmaTransportPlugin.class);
         registerPlugin(AgmEmailPlugin.class);
         registerPlugin(AgmDiagnosticsPlugin.class);
         registerPlugin(AgmCapabilityPlugin.class);
@@ -30,11 +32,17 @@ public class MainActivity extends BridgeActivity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(getBridge().getWebView(), true);
         cookieManager.flush();
+        AgmaReminderStore.restore(this);
         dispatchAssistantInvocation(getIntent());
+        openReminderCalendar(getIntent());
     }
 
     @Override
     public void onPause() {
+        android.app.KeyguardManager keyguard = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (keyguard != null && keyguard.isDeviceLocked() && getBridge() != null && getBridge().getPlugin("AgmAudio") != null) {
+            ((AgmAudioPlugin) getBridge().getPlugin("AgmAudio").getInstance()).stopLockedSessionAudio();
+        }
         CookieManager.getInstance().flush();
         super.onPause();
     }
@@ -48,6 +56,7 @@ public class MainActivity extends BridgeActivity {
             null
         ));
         dispatchAssistantInvocation(getIntent());
+        openReminderCalendar(getIntent());
     }
 
     @Override
@@ -55,6 +64,13 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         dispatchAssistantInvocation(intent);
+        openReminderCalendar(intent);
+    }
+
+    private void openReminderCalendar(Intent intent) {
+        if(intent==null || !intent.getBooleanExtra("agmaOpenCalendar",false) || getBridge()==null)return;
+        intent.removeExtra("agmaOpenCalendar");
+        getBridge().getWebView().post(() -> getBridge().getWebView().loadUrl("https://localhost/premium/copilot"));
     }
 
     private void dispatchAssistantInvocation(Intent intent) {

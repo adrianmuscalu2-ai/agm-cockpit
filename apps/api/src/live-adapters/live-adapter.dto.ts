@@ -1,11 +1,11 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsDefined, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min, Max, ValidateIf, ValidateNested } from 'class-validator';
 import { TOLL_REQUIRED_REASONS, type TollRequiredReason } from './live-adapter.contracts';
 
-export class CoordinatesDto {@IsNumber() latitude!:number;@IsNumber() longitude!:number;}
-export class GeocodeLiveDto {@IsString() @MaxLength(400) query!:string;@IsOptional() @IsArray() @IsString({each:true}) countrySet?:string[];@IsOptional() @IsBoolean() forceRefresh?:boolean;}
-export class RouteLiveDto {@ValidateNested() @Type(()=>CoordinatesDto) origin!:CoordinatesDto;@ValidateNested() @Type(()=>CoordinatesDto) destination!:CoordinatesDto;@IsOptional() @IsDateString() departureTime?:string;@IsOptional() @IsObject() vehicle?:Record<string,unknown>;@IsOptional() @IsBoolean() forceRefresh?:boolean;}
-export class TrafficLiveDto {@ValidateNested() @Type(()=>CoordinatesDto) origin!:CoordinatesDto;@ValidateNested() @Type(()=>CoordinatesDto) destination!:CoordinatesDto;@IsOptional() @IsBoolean() forceRefresh?:boolean;}
+export class CoordinatesDto {@IsNumber() @Min(-90) @Max(90) latitude!:number;@IsNumber() @Min(-180) @Max(180) longitude!:number;}
+export class GeocodeLiveDto {@IsOptional() @IsBoolean() searchPlaces?:boolean;@IsString() @MaxLength(400) query!:string;@IsOptional() @IsArray() @IsString({each:true}) countrySet?:string[];@IsOptional() @IsBoolean() forceRefresh?:boolean;}
+export class RouteLiveDto {@IsDefined() @ValidateNested() @Type(()=>CoordinatesDto) origin!:CoordinatesDto;@IsDefined() @ValidateNested() @Type(()=>CoordinatesDto) destination!:CoordinatesDto;@IsOptional() @IsDateString() departureTime?:string;@IsOptional() @IsObject() vehicle?:Record<string,unknown>;@IsOptional() @IsBoolean() forceRefresh?:boolean;}
+export class TrafficLiveDto {@IsOptional() @IsBoolean() routeAware?:boolean;@IsDefined() @ValidateNested() @Type(()=>CoordinatesDto) origin!:CoordinatesDto;@IsDefined() @ValidateNested() @Type(()=>CoordinatesDto) destination!:CoordinatesDto;@IsOptional() @IsBoolean() forceRefresh?:boolean;}
 export class TollAuthoritySourceDto {@IsString() @MaxLength(180) sourceId!:string;@IsString() @MaxLength(20) jurisdiction!:string;}
 export class TollLiveDto extends TrafficLiveDto {@IsString() @MaxLength(240) routeReference!:string;@IsBoolean() tollRequired!:boolean;@ValidateIf((value:TollLiveDto)=>value.tollRequired) @IsIn(TOLL_REQUIRED_REASONS) tollReason?:TollRequiredReason;@IsOptional() @IsDateString() departureTime?:string;@IsOptional() @IsObject() vehicle?:Record<string,unknown>;@IsOptional() @IsArray() @ValidateNested({each:true}) @Type(()=>TollAuthoritySourceDto) authoritySources?:TollAuthoritySourceDto[];@IsOptional() @IsBoolean() authorityScopeConfirmed?:boolean;}
 export class TransitLiveDto extends TrafficLiveDto {@IsDateString() departureTime!:string;}

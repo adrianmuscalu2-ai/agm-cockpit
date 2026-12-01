@@ -1,9 +1,14 @@
+import {renderSpaceAccess,renderAssistantSpaces} from '../premium-voice-shell/assistant-spaces';
+import { renderAndroidApps } from '../application-access/android-apps.runtime';
+import { renderTransportIntake } from '../application-access/transport-intake.runtime';
+import { renderPersonalCalendar } from '../premium-voice-shell/personal-calendar.runtime';
 import type { BasicLanguageCode } from '../language-registry';
 import { renderPremiumShell } from '../premium-shell';
 import { premiumAssistantUiMessages } from './premium-assistant-ui.i18n';
 import { premiumConversationMessages } from './premium-conversation.i18n';
 import { deviceAssistantCopy } from '../premium-capabilities/device-assistant-handoff.i18n';
 import { withAgmaAssistantName } from './assistant-identity';
+import { renderPersonalPlans } from './personal-plan.runtime';
 
 export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHtml: (value:string)=>string) {
   const m = withAgmaAssistantName(premiumAssistantUiMessages[language]);
@@ -11,7 +16,7 @@ export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHt
   return renderPremiumShell({
     viewClass:'premium-assistant-view', labelledBy:'premium-assistant-title', brandHref:'/premium', brandModule:'premium', brandAriaLabel:escapeHtml(m.back),
     navigation:`<a href="/premium" data-module="premium" class="premium-back">${escapeHtml(m.back)}</a>`,
-    content:`<main data-premium-assistant data-language="${language}">
+    content:`<main data-premium-assistant data-language="${language}"><div data-agma-home>
       <div class="premium-intro"><span>AGM PREMIUM</span><h1 id="premium-assistant-title">${escapeHtml(m.title)}</h1><p>${escapeHtml(m.description)}</p></div>
       <section class="premium-module premium-assistant-panel">
         <div class="premium-module-content">
@@ -72,6 +77,7 @@ export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHt
       <section class="premium-module" data-assistant-history-panel hidden>
         <div class="premium-module-content"><h2>${escapeHtml(m.title)}</h2><ol data-assistant-history aria-live="polite"></ol></div>
       </section>
+      ${renderSpaceAccess()}</div>${renderAssistantSpaces({android:renderAndroidApps(language),transport:renderTransportIntake(),calendar:renderPersonalCalendar(language),plans:renderPersonalPlans(language)})}
     </main>`,
     footer:`<span>AGM Premium · ${escapeHtml(m.title)}</span>`,
   });

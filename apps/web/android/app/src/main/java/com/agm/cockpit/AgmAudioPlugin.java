@@ -139,6 +139,7 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
             // Microphone/STT receives exclusive authority. This native guard
             // prevents a delayed JavaScript callback from leaving old audio
             // active when a new recognition cycle begins.
+            if (!lockedSessionAudioAllowed()) { call.reject("Session ended", "SESSION_ENDED"); return; }
             if (pendingSpeechCall != null || activeUtteranceId != null) stopSpeakingImmediately();
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -214,6 +215,7 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
         // main-thread authority. A stop and a later onInit callback can no
         // longer race and resurrect an invalidated utterance.
         getActivity().runOnUiThread(() -> {
+            if (!lockedSessionAudioAllowed()) { call.reject("Session ended", "SESSION_ENDED"); return; }
             if (pendingSpeechCall != null || activeUtteranceId != null) {
                 stopSpeakingImmediately("superseded-by-new-speech");
             }
@@ -601,6 +603,19 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
         activeSpeechGeneration = 0;
         ttsRequestedAt = 0;
         if (call != null) call.reject(message, code);
+    }
+
+    private boolean lockedSessionAudioAllowed() {
+        if (getActivity() instanceof AgmaLockedAssistantActivity) {
+            return ((AgmaLockedAssistantActivity) getActivity()).isAudioAllowed();
+        }
+        android.app.KeyguardManager keyguard = (android.app.KeyguardManager) getContext().getSystemService(android.content.Context.KEYGUARD_SERVICE);
+        return keyguard != null && !keyguard.isDeviceLocked();
+    }
+
+    void stopLockedSessionAudio() {
+        stopSpeakingImmediately();
+        rejectListening("Locked assistant session ended", "SESSION_ENDED");
     }
 
     @Override protected void handleOnDestroy() {

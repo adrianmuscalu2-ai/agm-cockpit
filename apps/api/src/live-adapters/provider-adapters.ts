@@ -13,7 +13,7 @@ import {
 } from './live-adapter.contracts';
 
 type ProviderAddress = { freeformAddress?: string; municipality?: string; countryCodeISO3?: string; countryCode?: string; postalCode?: string };
-type GeocodingRow = { score?: number; title?: string; position?: unknown; address?: ProviderAddress; scoring?: { queryScore?: number } };
+type GeocodingRow = { poi?: {name?: string}; score?: number; title?: string; position?: unknown; address?: ProviderAddress; scoring?: { queryScore?: number } };
 type TomTomRouteRow = { summary?: { lengthInMeters?: number; travelTimeInSeconds?: number; tollRoadLengthInMeters?: number; trafficDelayInSeconds?: number } };
 type ProviderNotice = { code?: string };
 type ProviderFare = { price?: { value?: number; currency?: string } };
@@ -37,11 +37,11 @@ export class TomTomGeocodingAdapter implements LiveProviderAdapter<GeocodingInpu
   constructor(private readonly config:ConfigService){}
   configured(){return Boolean(this.config.get<string>('TOMTOM_API_KEY'));}
   async fetch(input:GeocodingInput){
-    const key=this.config.getOrThrow<string>('TOMTOM_API_KEY');const url=new URL(`https://api.tomtom.com/search/2/geocode/${encodeURIComponent(input.query)}.json`);
+    const key=this.config.getOrThrow<string>('TOMTOM_API_KEY');const url=new URL(`https://api.tomtom.com/search/2/${input.searchPlaces?'search':'geocode'}/${encodeURIComponent(input.query)}.json`);
     url.searchParams.set('key',key);url.searchParams.set('limit','5');if(input.countrySet?.length)url.searchParams.set('countrySet',input.countrySet.join(','));
     const body=await jsonFetch<{results?:GeocodingRow[]}>(url);const rows=body.results??[];if(!rows.length)throw new LiveProviderError('UNAVAILABLE','ADDRESS_UNKNOWN');
-    const alternatives=rows.map((row)=>location(row.address?.freeformAddress??row.address?.municipality??input.query,row.position,row.address?.countryCodeISO3,row.address?.postalCode));
-    const now=new Date();return{contractType:'GeocodingResult',normalizedLocation:alternatives[0],ambiguous:alternatives.length>1,alternatives:alternatives.slice(1),provider:this.providerId,timestamp:now.toISOString(),validUntil:new Date(now.getTime()+FRESHNESS_MS.GEOCODING).toISOString(),freshness:'LIVE',confidence:Math.round(Number(rows[0].score??0.8)*100),sourceReference:'tomtom:geocoding',warnings:[]} as const;
+    const alternatives=rows.map((row)=>location([input.searchPlaces?row.poi?.name:undefined,row.address?.freeformAddress??row.address?.municipality].filter(Boolean).join(' — ')||input.query,row.position,row.address?.countryCodeISO3,row.address?.postalCode));
+    const now=new Date();return{contractType:'GeocodingResult',normalizedLocation:alternatives[0],ambiguous:alternatives.length>1,alternatives:alternatives.slice(1),provider:this.providerId,timestamp:now.toISOString(),validUntil:new Date(now.getTime()+FRESHNESS_MS.GEOCODING).toISOString(),freshness:'LIVE',confidence:Math.round(Number(rows[0].score??0.8)*100),sourceReference:input.searchPlaces?'tomtom:fuzzy-search':'tomtom:geocoding',warnings:[]} as const;
   }
 }
 
@@ -91,10 +91,23 @@ export class TomTomTrafficAdapter implements LiveProviderAdapter<TrafficInput> {
   constructor(private readonly config:ConfigService){}
   configured(){return Boolean(this.config.get<string>('TOMTOM_API_KEY'));}
   async fetch(input:TrafficInput){
+    if(input.routeAware){
+      const o=input.origin,d=input.destination;
+      const url=new URL(`https://api.tomtom.com/routing/1/calculateRoute/${o.latitude},${o.longitude}:${d.latitude},${d.longitude}/json`);
+      url.searchParams.set('key',this.config.getOrThrow<string>('TOMTOM_API_KEY'));
+      url.searchParams.set('traffic','true');url.searchParams.set('departAt','now');
+      url.searchParams.set('routeType','fastest');url.searchParams.set('maxAlternatives','0');
+      const body=await jsonFetch<{routes?:TomTomRouteRow[]}>(url);
+      const delay=body.routes?.[0]?.summary?.trafficDelayInSeconds;
+      // Missing provider evidence is unknown, never a zero-delay all-clear.
+      if(typeof delay!=='number'||!Number.isFinite(delay)||delay<0)throw new LiveProviderError('MALFORMED_RESPONSE');
+      const now=new Date();
+      return {contractType:'TrafficSnapshot',coverage:'ROUTE',affectedSegment:{origin:o,destination:d},delayMinutes:Math.ceil(delay/60),congestionLevel:'UNKNOWN',provider:this.providerId,timestamp:now.toISOString(),validUntil:new Date(now.getTime()+FRESHNESS_MS.TRAFFIC).toISOString(),freshness:'LIVE',confidence:90,sourceReference:'tomtom:routing-v1:traffic',warnings:['FASTEST_CAR_ROUTE_NOT_TRUCK_NAVIGATION','NO_INCIDENT_LOCATIONS_OR_GPS_TRACKING']} as const;
+    }
     const url=new URL('https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json');url.searchParams.set('point',`${input.origin.latitude},${input.origin.longitude}`);url.searchParams.set('unit','KMPH');url.searchParams.set('key',this.config.getOrThrow<string>('TOMTOM_API_KEY'));
     const body=await jsonFetch<{flowSegmentData?:TrafficFlow}>(url);const flow=body.flowSegmentData;if(!flow)throw new LiveProviderError('MALFORMED_RESPONSE');
     const current=Number(flow.currentSpeed),free=Number(flow.freeFlowSpeed),currentTime=Number(flow.currentTravelTime??0),freeTime=Number(flow.freeFlowTravelTime??0);if(![current,free,currentTime,freeTime].every(Number.isFinite)||free<=0)throw new LiveProviderError('MALFORMED_RESPONSE');
-    const ratio=current/free;const now=new Date();return{contractType:'TrafficSnapshot',affectedSegment:input,delayMinutes:Math.max(0,Math.round(currentTime/60-freeTime/60)),congestionLevel:flow.roadClosure?'CLOSED':ratio<.45?'HEAVY':ratio<.8?'MODERATE':'FREE_FLOW',provider:this.providerId,timestamp:now.toISOString(),validUntil:new Date(now.getTime()+FRESHNESS_MS.TRAFFIC).toISOString(),freshness:'LIVE',confidence:90,sourceReference:'tomtom:traffic-flow-v4',warnings:[]} as const;
+    const ratio=current/free;const now=new Date();return{contractType:'TrafficSnapshot',coverage:'POINT',affectedSegment:input,delayMinutes:Math.max(0,Math.round(currentTime/60-freeTime/60)),congestionLevel:flow.roadClosure?'CLOSED':ratio<.45?'HEAVY':ratio<.8?'MODERATE':'FREE_FLOW',provider:this.providerId,timestamp:now.toISOString(),validUntil:new Date(now.getTime()+FRESHNESS_MS.TRAFFIC).toISOString(),freshness:'LIVE',confidence:90,sourceReference:'tomtom:traffic-flow-v4',warnings:[]} as const;
   }
 }
 

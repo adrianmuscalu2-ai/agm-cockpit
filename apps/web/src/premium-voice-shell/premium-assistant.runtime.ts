@@ -1,9 +1,18 @@
+import {driverRouteForQuestion} from './driver-live';
+import {bindAssistantSpaces} from './assistant-spaces';
+import { resolveInstalledApplicationCommand } from '../application-access/installed-application.command';
+import { bindAndroidApps } from '../application-access/android-apps.runtime';
+import { bindTransportIntake } from '../application-access/transport-intake.runtime';
+import { bindPersonalCalendar } from './personal-calendar.runtime';
+import { proposalResolution } from './assistant-action-proposal';
 import { resolveProfileApplicationCommand } from '../application-access/application-access.command';
+import { deviceClockAnswer } from './device-clock';
 import { profileConversationContext } from '../application-access/profile-conversation-context';
 import { assistantThinkingProfile } from '@agm/shared';
 import { basicLanguageRegistry, isBasicLanguageCode } from '../language-registry';
 import { isNativeAudioAvailable, NativeAudio, type NativeAudioStopReceipt } from '../native-audio';
 import { createPremiumAssistantClient, PremiumAssistantClientError } from './premium-assistant.client';
+import { bindPersonalPlans } from './personal-plan.runtime';
 import { premiumAssistantUiMessages } from './premium-assistant-ui.i18n';
 import { enforceVerifiedContactBoundary } from './premium-assistant-grounding';
 import { VoiceSessionController, type VoiceSessionState } from './voice-session';
@@ -14,11 +23,10 @@ import { recordRoutingMetric, routeDeviceOperation } from '../device-capability-
 import { normalizeSpeechText } from '../speech-semantics';
 import { bindDeviceAssistantHandoff, handleSpokenAndroidAssistantCommand } from '../premium-capabilities/device-assistant-handoff.runtime';
 import { bindLocalWakeControls } from '../premium-capabilities/local-wake.runtime';
-import { rememberDriverContext, readDriverContext } from '../android-action-layer/driver-context';
-import { isReplyDraftRequest, isDraftRevision, requestsFreshEmail, replyDraftRequest, replyDraftResolution } from './email-reply-draft';
+import { isReplyDraftRequest, isExplicitReplyBody, isDraftRevision, requestsFreshEmail, replyDraftRequest, replyDraftResolution } from './email-reply-draft';
 import { resolveDriverVoiceCommand, driverActionMessage, driverDialConfirmationSummary } from '../android-action-layer/driver-voice-mode';
 import { executeAndroidAction } from '../android-action-layer/android-action.executor';
-import type { AndroidActionResolution } from '../android-action-layer/android-action.contract';
+import type { ActiveDriverContext, AndroidActionResolution, GmailActionContext } from '../android-action-layer/android-action.contract';
 import { evaluatePermissionRequest } from '../android-action-layer/permission-guardian.client';
 import { routeRetrievedAndroidAction } from '../android-action-layer/android-action.router';
 import { detectMessageLanguage } from '../emailLanguage';
@@ -28,6 +36,7 @@ import { requestedContactEmailLabel } from '../contact-manager/contact-email';
 import { confirmationFor } from '../android-action-layer/confirmation-policy';
 import { premiumAssistantFailureMessage } from './premium-assistant-failure';
 import {
+ classifyVoiceConfirmation,
  VoiceActionConfirmationGate,
  voiceActionCancelledMessage,
  voiceActionConfirmationPrompt,
@@ -42,10 +51,10 @@ import {
  withAgmaAssistantName,
 } from './assistant-identity';
 
-type Recognition = { lang:string;interimResults:boolean;continuous:boolean;onresult:((event:any)=>void)|null;onerror:((event:any)=>void)|null;onend:(()=>void)|null;onspeechstart?:(()=>void)|null;onspeechend?:(()=>void)|null;start():void;stop():void;abort?():void };
+type Recognition = { lang:string;interimResults:boolean;continuous:boolean;onresult:((event:{results?:ArrayLike<ArrayLike<{transcript?:string}>>})=>void)|null;onerror:((event:unknown)=>void)|null;onend:(()=>void)|null;onspeechstart?:(()=>void)|null;onspeechend?:(()=>void)|null;start():void;stop():void;abort?():void };
 type RecognitionConstructor = new()=>Recognition;
 type HistoryTurn={role:'user'|'assistant';text:string;occurredAt?:string};
-const HISTORY_KEY='agm.premium.assistant.history.v1';
+const HISTORY_KEY='agm.premium.assistant.history.v2';
 const TELEMETRY_KEY='agm.premium.voice.telemetry.v1';
 type RuntimeAudioStopReceipt={stoppedTurnId?:string;stoppedAtMs:number;queueFlushed:boolean;native?:NativeAudioStopReceipt};
 type CancellationLease={token:number;sequence:number};
@@ -84,6 +93,35 @@ export function bindPremiumAssistantRuntime(){
  const env=(import.meta as ImportMeta&{env?:Record<string,string|boolean|undefined>}).env;const configured=typeof env?.VITE_AGM_API_BASE_URL==='string'?env.VITE_AGM_API_BASE_URL.trim():'';const apiBase=configured||(env?.DEV===true?'/api/v1':'');
  const client=createPremiumAssistantClient({apiBaseUrl:apiBase,fetch:window.fetch.bind(window),sessionStorage});const history=loadHistory();let answerText='';let activeRequest:AbortController|undefined;let requestSequence=0;let recognition:Recognition|undefined;let cancelRecognitionPromise:(()=>void)|undefined;let activeTurnId:string|undefined;let activeBrowserSpeech:{turnId:string;resolve:()=>void}|undefined;let lastAudioStopReceipt:RuntimeAudioStopReceipt|undefined;let disposed=false;const staleTurnEvents=new Set<string>();const nativeListenerHandles:Array<{remove:()=>Promise<void>}>=[];
  const session=new VoiceSessionController(renderState);renderHistory();renderState('OFF');
+ const spaces=bindAssistantSpaces(root);
+ const plans=bindPersonalPlans(root,language,client,()=>{const context=readOperationalContext();return {...context,moduleId:context.situationId??'premium-cockpit'};},isNativeAudioAvailable()?'ANDROID':'BROWSER');
+ const androidApps=bindAndroidApps(root,language);
+ const transportIntake=bindTransportIntake(root,async(request,signal)=>{
+  const result=await client.respond({productId:'agm-cockpit',moduleId:'transport-intake',language:'ro',surface:'ANDROID',...request},{signal});
+  if(result.externalEffectPerformed!==false||result.actionProposal)throw new Error('TRANSPORT_ANALYSIS_ONLY_REQUIRED');
+  return result.text;
+ });
+ const calendar=bindPersonalCalendar(root,language,client,isNativeAudioAvailable()?'ANDROID':'BROWSER');
+ let activeGmailContext:ActiveDriverContext|null=null;
+ let gmailContextExpiry:number|undefined;
+ function clearGmailContext(){
+  window.clearTimeout(gmailContextExpiry);
+  gmailContextExpiry=undefined;
+  activeGmailContext=null;
+ }
+ function readDriverContext(){
+  if(activeGmailContext&&activeGmailContext.expiresAtEpochMs<=Date.now())clearGmailContext();
+  return activeGmailContext;
+ }
+ function rememberDriverContext(context:GmailActionContext,answerText:string){
+  clearGmailContext();
+  const capturedAtEpochMs=Date.now();
+  const ttlMs=30*60*1000;
+  const value={...context,answerText:answerText.trim().slice(0,4000),capturedAtEpochMs,expiresAtEpochMs:capturedAtEpochMs+ttlMs};
+  activeGmailContext=value;
+  gmailContextExpiry=window.setTimeout(clearGmailContext,ttlMs);
+  return value;
+ }
  const disposeDeviceAssistantHandoff=bindDeviceAssistantHandoff(runtimeRoot,language);
  const disposeLocalWake=bindLocalWakeControls(runtimeRoot,language);
 
@@ -91,9 +129,11 @@ export function bindPremiumAssistantRuntime(){
  const onlineHandler=()=>{if(session.state()==='OFF'||session.state()==='STANDBY')status.textContent=connectionText(language,true);};
  const handoffHandler=()=>void turnOff();
  disposeActivePremiumAssistantRuntime=()=>{
-  if(disposed)return;disposed=true;androidConfirmation.clear();pendingEmailAction=undefined;session.off();requestSequence+=1;activeRequest?.abort();activeRequest=undefined;activeTurnId=undefined;
+  if(disposed)return;disposed=true;clearGmailContext();androidConfirmation.clear();pendingEmailAction=undefined;session.off();requestSequence+=1;activeRequest?.abort();activeRequest=undefined;activeTurnId=undefined;
   delete runtimeRoot.dataset.activeVoiceTurn;
   disposeDeviceAssistantHandoff();
+  spaces.dispose();plans.dispose();
+  calendar.dispose();androidApps.dispose();transportIntake.dispose();
   disposeLocalWake();
   window.removeEventListener('agm-android-assistant-handoff',handoffHandler);window.removeEventListener('offline',offlineHandler);window.removeEventListener('online',onlineHandler);
   for(const handle of nativeListenerHandles)void handle.remove();
@@ -163,7 +203,7 @@ export function bindPremiumAssistantRuntime(){
    const permission=isNativeAudioAvailable()?await NativeAudio.requestMicrophonePermission():{state:'granted'};
    if(isNativeAudioAvailable())void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'MICROPHONE_STT',requestedPermissionOrScope:'android.permission.RECORD_AUDIO',requestor:'agm.premium-voice-shell',reason:'Record microphone permission result',risk:'MEDIUM',currentAuthority:permissionAuthority(permission.state),evidence:`microphone-after:${permission.state}`});
   if(disposed||sequence!==requestSequence)return;
-  if(permission.state!=='granted'){session.transition('ERROR');status.textContent=m.microphoneError;settings && (settings.hidden=!isNativeAudioAvailable());return;}
+  if(permission.state!=='granted'){session.transition('ERROR');status.textContent=m.microphoneError;if(settings)settings.hidden=!isNativeAudioAvailable();return;}
   if(settings)settings.hidden=true;
   const token=session.on();toggle.setAttribute('aria-pressed','true');void conversationLoop(token);
  }
@@ -205,9 +245,17 @@ export function bindPremiumAssistantRuntime(){
  }
  async function stopCapture(){const current=recognition;const cancel=cancelRecognitionPromise;recognition=undefined;cancelRecognitionPromise=undefined;cancel?.();try{if(isNativeAudioAvailable())await NativeAudio.stopListening();else if(current?.abort)current.abort();else current?.stop();}catch{}}
   async function processTranscript(confirmedText:string):Promise<boolean>{
+    if(isExplicitReplyBody(confirmedText)){
+     if(androidConfirmation.hasPending())androidConfirmation.consume();
+     if(actionPanel)actionPanel.hidden=true;
+     delete response.dataset.answerFor;
+     return prepareEmailReply(confirmedText);
+    }
     confirmedText=canonicalizeAgmaAssistantName(confirmedText);
     if(!confirmedText){status.textContent=m.emptyTranscript;return false;}
     delete response.dataset.answerFor;
+    const clockAnswer=deviceClockAnswer(confirmedText,language);
+    if(clockAnswer){recordConversation(confirmedText,clockAnswer);await speakRuntimeMessage(clockAnswer,'device-clock');return true;}
     const identityAnswer=assistantIdentityAnswer(confirmedText,language);
     if(identityAnswer){recordConversation(confirmedText,identityAnswer);await speakRuntimeMessage(identityAnswer,'assistant-identity');return true;}
     if(pendingEmailAction){
@@ -222,9 +270,16 @@ export function bindPremiumAssistantRuntime(){
      const pending=androidConfirmation.consume()!;
      if(pending.resolution.action==='EMAIL_DRAFT'){
       if(actionPanel)actionPanel.hidden=true;
-      return prepareEmailReply(confirmedText,pending.resolution.payload?.contextText);
+      return prepareEmailReply(confirmedText);
      }
      androidConfirmation.prepare(pending);
+    }
+    const semanticPending=androidConfirmation.hasPending()?androidConfirmation.consume():undefined;
+    if(semanticPending){
+     androidConfirmation.prepare(semanticPending);
+     if(semanticPending.resolution.proposalId && classifyVoiceConfirmation(confirmedText,language)==='UNKNOWN'){
+      androidConfirmation.clear();if(actionPanel)actionPanel.hidden=true;
+     }
     }
     const confirmation=androidConfirmation.respond(confirmedText,language);
     if(confirmation.status!=='NO_PENDING'){
@@ -237,8 +292,9 @@ export function bindPremiumAssistantRuntime(){
      }
      const announcement=voiceActionExecutionAnnouncement(confirmation.pending.resolution,language);recordConversation(confirmedText,announcement);
      const announced=await speakRuntimeMessage(announcement,'voice-confirmation-accepted');
+     const executionSequence=requestSequence;
      if(!announced){status.textContent=m.playbackError;return true;}
-     const result=await executeAndroidAction(confirmation.pending.text,confirmation.pending.resolution,{agmConfirmed:true});const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
+     const result=await executeAndroidAction(confirmation.pending.text,confirmation.pending.resolution,{agmConfirmed:true,stillAuthorized:()=>!disposed&&executionSequence===requestSequence});if(disposed||executionSequence!==requestSequence)return true;const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
     }
    const planningRequest=assistantThinkingProfile({confirmedText,history}).planning;
    if(!planningRequest){
@@ -256,22 +312,26 @@ export function bindPremiumAssistantRuntime(){
      const sequence=++requestSequence;const turnId=`personal-contact:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();await speak(message,sequence,turnId);if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return true;
     }
    }
-   const profileApplication=resolveProfileApplicationCommand(confirmedText,localStorage);
-   const driverCommand=profileApplication?{handled:true as const,resolution:profileApplication}:contactCommand.handled&&contactCommand.resolution?{handled:true as const,resolution:contactCommand.resolution}:resolveDriverVoiceCommand(confirmedVoiceText(confirmedText));
-   if(driverCommand.handled){
+   const applicationSequence=requestSequence;
+   const profileApplication=resolveProfileApplicationCommand(confirmedText,localStorage)??(isNativeAudioAvailable()?await resolveInstalledApplicationCommand(confirmedText):null);
+   if(disposed||applicationSequence!==requestSequence)return true;
+   const driverCommand=profileApplication?{handled:true as const,resolution:profileApplication}:contactCommand.handled&&contactCommand.resolution?{handled:true as const,resolution:contactCommand.resolution}:resolveDriverVoiceCommand(confirmedVoiceText(confirmedText),readDriverContext);
+   const keepLocalDriver=profileApplication||contactCommand.handled||(driverCommand.handled&&(driverCommand.resolution.source==='ACTIVE_GMAIL_CONTEXT'||driverCommand.resolution.action==='OPEN_APP'||driverCommand.resolution.action==='READ_CONTEXT'||(driverCommand.resolution.action==='DIAL'&&Boolean(driverCommand.resolution.payload?.value))));
+   if(driverCommand.handled&&(!isNativeAudioAvailable()||keepLocalDriver)){
     const resolution=driverCommand.resolution;
     void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.driver-voice-mode',reason:'Classify driver command',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`route:${resolution.status}:${resolution.action??'NONE'}:${resolution.reason}`});
     void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'DRIVER_VOICE_MODE',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.driver-voice-mode',reason:'Resolve short voice command against active context',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`driver:${resolution.source}:${resolution.status}`});
     if(resolution.status!=='RESOLVED'||!resolution.action){const key=resolution.status==='UNSUPPORTED'?'UNSUPPORTED':'CLARIFICATION_REQUIRED';const message=driverActionMessage(key,resolution.reason,language,resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(resolution.reason==='AGM_PERSONAL_CONTACT_EMAIL_AMBIGUOUS'){pendingEmailAction=resolution;recordConversation(confirmedText,message);await speakRuntimeMessage(message,'contact-email-choice-request');}return true;}
     if(resolution.action==='READ_CONTEXT'){
      const text=resolution.payload?.contextText??'';if(!text){status.textContent=driverActionMessage('CLARIFICATION_REQUIRED',resolution.reason,language);return true;}
+     if(resolution.source==='ACTIVE_GMAIL_CONTEXT'){answerText='';response.textContent=text;panel.hidden=false;return true;}
      answerText=text;response.textContent=text;panel.hidden=false;const sequence=++requestSequence;const turnId=`driver-read:${sequence}:${Date.now()}`;activeTurnId=turnId;session.transition('PREPARING');session.markTtsRequest();await speak(text,sequence,turnId);activeTurnId=undefined;return true;
     }
-    const result=await executeAndroidAction(confirmedText,resolution);
+    const result=await executeAndroidAction(confirmedText,resolution,{stillAuthorized:()=>!disposed&&applicationSequence===requestSequence});
      if(result.result==='CONFIRMATION_REQUIRED'){androidConfirmation.prepare({text:confirmedText,resolution:result.resolution});const summary=driverDialConfirmationSummary(result.resolution,language);const prompt=voiceActionConfirmationPrompt(result.resolution,language);if(actionSummary)actionSummary.textContent=`${summary}\n${prompt}`;if(actionPanel)actionPanel.hidden=false;recordConversation(confirmedText,prompt);await speakRuntimeMessage(prompt,'voice-confirmation-request');response.textContent=`${summary}\n${prompt}`;panel.hidden=false;status.textContent=prompt;return true;}
     const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
    }
-   if(await handleSpokenAndroidAssistantCommand(confirmedText,language,status))return true;
+   if(!isNativeAudioAvailable()&&await handleSpokenAndroidAssistantCommand(confirmedText,language,status))return true;
   if(!navigator.onLine){session.transition('ERROR');status.textContent=connectionText(language,false);return false;}
     if(detectPremiumConversationIntent(confirmedText)==='navigate-to-car-mover'){
     if(!isPremiumNavigationAllowed('carMover')){if(actionPanel)actionPanel.hidden=true;response.textContent='Accesul Car Mover nu este acordat. Deschid fluxul de acces.';panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return true;}
@@ -280,44 +340,75 @@ export function bindPremiumAssistantRuntime(){
      if(actionPanel)actionPanel.hidden=false;response.textContent=summary;panel.hidden=false;return true;
     }
    }
-  if(retry)retry.hidden=true;retryText='';const sequence=++requestSequence;const turnId=`turn:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;activeRequest?.abort();lastAudioStopReceipt=await enqueueVoiceCancellation(()=>stopSpeaking());if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'before-model-request');return false;}const controller=new AbortController();activeRequest=controller;let timedOut=false;const timeout=window.setTimeout(()=>{timedOut=true;controller.abort();},35_000);session.transition('UNDERSTANDING');session.markEngineRequest();
+  response.dataset.planEligible='false';if(retry)retry.hidden=true;retryText='';const sequence=++requestSequence;const turnId=`turn:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;activeRequest?.abort();lastAudioStopReceipt=await enqueueVoiceCancellation(()=>stopSpeaking());if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'before-model-request');return false;}const controller=new AbortController();activeRequest=controller;let timedOut=false;const timeout=window.setTimeout(()=>{timedOut=true;controller.abort();},35_000);session.transition('UNDERSTANDING');session.markEngineRequest();
   try{
    const context=readOperationalContext();const routing=await routeDeviceOperation({operation:'AGM_CONTEXT_REASONING',sensitivity:'PERSONAL',requiresAgmContext:true});if(routing.authority!=='AGM_AI')throw new PremiumAssistantClientError('network');const modelStartedAt=performance.now();let result:Awaited<ReturnType<typeof client.respond>>;
-   try{result=await client.respond({productId:'agm-cockpit',moduleId:context.situationId??'premium-cockpit',language,confirmedText,ownProfileContext:profileConversationContext(confirmedText,sessionStorage,localStorage),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',...context,history:history.slice(-20)},{signal:controller.signal});recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:true,atEpochMs:Date.now()});}
+   try{result=await client.respond({...(isNativeAudioAvailable()?{actionProtocol:'agma.actions.v1' as const,deviceNow:new Date().toISOString(),deviceTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}:{}),productId:'agm-cockpit',moduleId:context.situationId??'premium-cockpit',language,confirmedText,selectedTrafficRoute:driverRouteForQuestion(confirmedText),...(plans.selectedId()?{savedPlanId:plans.selectedId()}:{}),ownProfileContext:profileConversationContext(confirmedText,sessionStorage,localStorage),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',...context,history:history.slice(-20)},{signal:controller.signal});recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:true,atEpochMs:Date.now()});}
    catch(error){recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:false,atEpochMs:Date.now()});throw error;}
    if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'model-response');return false;}session.markEngineResponse(result.timing);
-     const groundedText=enforceVerifiedContactBoundary(confirmedText,result.text,language,{trustedToolResponse:result.toolTrace?.tool==='gmail-inbox'});let retrievedAction:AndroidActionResolution|null=null;if(result.actionContext){const activeContext=rememberDriverContext(result.actionContext,groundedText);retrievedAction=planningRequest?null:routeRetrievedAndroidAction(confirmedText,activeContext);void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_READONLY',requestedPermissionOrScope:'https://www.googleapis.com/auth/gmail.readonly',requestor:'agm.premium-assistant.gmail',reason:'Record authenticated Gmail retrieval used for driver context',risk:'MEDIUM',currentAuthority:result.toolTrace?.status==='SUCCESS'?'AUTHORIZED':'UNAVAILABLE',evidence:`gmail:${result.toolTrace?.status??'NONE'}:${result.sourceTrace.traceId}`});void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_AUTHORIZATION_PROTOCOL',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.premium-assistant.gmail',reason:'Record current Gmail authorization provider state',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`provider-snapshot:${result.toolTrace?.status??'NONE'}:${result.toolTrace?.errorCode??'NONE'}:${result.sourceTrace.traceId}`});}history.push(historyTurn('user',confirmedText),historyTurn('assistant',groundedText));while(history.length>20)history.shift();saveHistory(history);renderHistory();answerText=groundedText;response.textContent=groundedText;response.dataset.answerFor=confirmedText;panel.hidden=false;
-    session.transition('PREPARING');session.markTtsRequest();renderLatency(session.snapshot());const spoken=await speak(groundedText,sequence,turnId);if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'tts-completion');return false;}if(!planningRequest&&result.actionContext&&isReplyDraftRequest(confirmedText,true)){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return prepareEmailReply(confirmedText);}if(retrievedAction){void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.gmail-action-router',reason:'Resolve requested Gmail follow-up action',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`gmail-route:${retrievedAction.status}:${retrievedAction.action??'NONE'}:${retrievedAction.reason}`});if(retrievedAction.status==='RESOLVED'){const actionResult=await executeAndroidAction(confirmedText,retrievedAction);status.textContent=driverActionMessage(actionResult.result,actionResult.fallback??'',language);if(actionResult.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));}else{status.textContent=driverActionMessage('CLARIFICATION_REQUIRED',retrievedAction.reason,language);}}activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return spoken;
+   if(result.actionProposal?.arguments.action==='CALENDAR' && calendar.prepare(result.actionProposal)){
+    androidConfirmation.clear();if(actionPanel)actionPanel.hidden=true;
+    const review=language==='ro'?'Am preg?tit evenimentul ?n calendarul AGMa. Verific? titlul, data ?i ora, completeaz? sf?r?itul ?i apas? Salveaz?. Nu este ?nc? salvat.':'The event is prepared in your AGMa calendar. Review it, enter the end time and press Save. It is not saved yet.';
+    recordConversation(confirmedText,review);answerText=review;response.textContent=review;panel.hidden=false;status.textContent=review;
+    session.transition('PREPARING');session.markTtsRequest();const spoken=await speak(review,sequence,turnId);
+    if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return spoken;
+   }
+   if(result.actionProposal){
+    const resolution=proposalResolution(result.actionProposal);
+    if(!resolution)throw new PremiumAssistantClientError('invalid-response');
+    const prepared=await executeAndroidAction(confirmedText,resolution,{stillAuthorized:()=>!disposed&&sequence===requestSequence});
+    if(sequence!==requestSequence||disposed)return false;
+    recordConversation(confirmedText,result.text);
+    let review=result.text;
+    if(prepared.result==='CONFIRMATION_REQUIRED'){
+     androidConfirmation.prepare({text:confirmedText,resolution:prepared.resolution});
+     if(prepared.resolution.action==='DIAL')review=driverDialConfirmationSummary(prepared.resolution,language)+'\n'+voiceActionConfirmationPrompt(prepared.resolution,language);
+     if(actionSummary)actionSummary.textContent=review;if(actionPanel)actionPanel.hidden=false;
+    }else review=driverActionMessage(prepared.result,prepared.fallback??'',language,prepared.resolution);
+    answerText=review;response.textContent=review;panel.hidden=false;status.textContent=review;
+    session.transition('PREPARING');session.markTtsRequest();
+    const spoken=await speak(review,sequence,turnId);
+    if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}
+    return spoken;
+   }
+
+     const groundedText=enforceVerifiedContactBoundary(confirmedText,result.text,language,{trustedToolResponse:result.toolTrace?.tool==='gmail-inbox'});const privateGmail=Boolean(result.actionContext)||result.toolTrace?.tool==='gmail-inbox';let retrievedAction:AndroidActionResolution|null=null;if(result.actionContext){const activeContext=rememberDriverContext(result.actionContext,groundedText);retrievedAction=planningRequest?null:routeRetrievedAndroidAction(confirmedText,activeContext);void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_READONLY',requestedPermissionOrScope:'https://www.googleapis.com/auth/gmail.readonly',requestor:'agm.premium-assistant.gmail',reason:'Record authenticated Gmail retrieval used for driver context',risk:'MEDIUM',currentAuthority:result.toolTrace?.status==='SUCCESS'?'AUTHORIZED':'UNAVAILABLE',evidence:`gmail:${result.toolTrace?.status??'NONE'}:${result.sourceTrace.traceId}`});void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_AUTHORIZATION_PROTOCOL',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.premium-assistant.gmail',reason:'Record current Gmail authorization provider state',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`provider-snapshot:${result.toolTrace?.status??'NONE'}:${result.toolTrace?.errorCode??'NONE'}:${result.sourceTrace.traceId}`});}if(!privateGmail)recordConversation(confirmedText,groundedText);answerText=privateGmail?'':groundedText;response.textContent=groundedText;response.dataset.answerFor=confirmedText;response.dataset.planEligible=privateGmail?'false':'true';panel.hidden=false;
+    let spoken=true;if(!privateGmail){session.transition('PREPARING');session.markTtsRequest();renderLatency(session.snapshot());spoken=await speak(groundedText,sequence,turnId);}if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'tts-completion');return false;}if(!planningRequest&&result.actionContext&&isReplyDraftRequest(confirmedText,true)){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return prepareEmailReply(confirmedText);}if(retrievedAction){void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.gmail-action-router',reason:'Resolve requested Gmail follow-up action',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`gmail-route:${retrievedAction.status}:${retrievedAction.action??'NONE'}:${retrievedAction.reason}`});if(retrievedAction.status==='RESOLVED'){const actionResult=await executeAndroidAction(confirmedText,retrievedAction);status.textContent=driverActionMessage(actionResult.result,actionResult.fallback??'',language);if(actionResult.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));}else{status.textContent=driverActionMessage('CLARIFICATION_REQUIRED',retrievedAction.reason,language);}}activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return spoken;
   }catch(error){if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'model-error');return false;}if(controller.signal.aborted&&!timedOut)return false;retryText=confirmedText;if(retry){retry.textContent=retryLabel(language);retry.hidden=false;}const failureText=timedOut?timeoutText(language):error instanceof PremiumAssistantClientError?premiumAssistantFailureMessage(error.reason,language):m.aiError;response.textContent=failureText;panel.hidden=false;status.textContent=failureText;session.transition('PREPARING');session.markTtsRequest();await speak(failureText,sequence,turnId);if(sequence===requestSequence&&!disposed){session.transition('ERROR');activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return false;}finally{window.clearTimeout(timeout);if(activeRequest===controller)activeRequest=undefined;if(sequence===requestSequence&&session.state()==='ERROR'){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}}
  }
-  async function prepareEmailReply(text:string,previousDraft?:string):Promise<boolean>{
+  async function prepareEmailReply(text:string):Promise<boolean>{
+   answerText='';
+   if(text.length>2000){
+    const message=language==='ro'?'Scurtează textul răspunsului la cel mult 2000 de caractere.':language==='de'?'Kürze den Antworttext auf höchstens 2000 Zeichen.':'Shorten the reply to at most 2000 characters.';
+    await speakRuntimeMessage(message,'reply-too-long');return true;
+   }
    const context=readDriverContext();
    if(!context?.senderEmail){
     const message=language==='ro'?'Citește mai întâi e-mailul la care vrei să răspunzi, apoi spune-mi ce dorești să transmit.':language==='de'?'Lies zuerst die E-Mail vor, auf die du antworten möchtest, und sage mir dann, was du mitteilen möchtest.':'Read the email you want to reply to first, then tell me what to say.';
-    recordConversation(text,message);await speakRuntimeMessage(message,'reply-context-required');return true;
+    await speakRuntimeMessage(message,'reply-context-required');return true;
    }
    const sequence=++requestSequence;activeRequest?.abort();const controller=new AbortController();activeRequest=controller;
    const timeout=window.setTimeout(()=>controller.abort(),35_000);session.transition('UNDERSTANDING');
    try{
-    const result=await client.respond({...replyDraftRequest(text,context,language,previousDraft),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER'},{signal:controller.signal});
+    const result=await client.respond({...replyDraftRequest(text,language),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER'},{signal:controller.signal});
     if(disposed||sequence!==requestSequence)return false;
     const resolution=result.kind==='answer'?replyDraftResolution(context,result.text):null;
-    if(!resolution){recordConversation(text,result.text);await speakRuntimeMessage(result.text,'reply-clarification');return true;}
+    if(!resolution){response.textContent=result.text;panel.hidden=false;return true;}
     androidConfirmation.prepare({text,resolution});
     const prompt=language==='ro'?'Deschid această ciornă în aplicația de e-mail? Trimiterea o confirmi acolo.':language==='de'?'Soll ich diesen Entwurf in der E-Mail-App öffnen? Das Senden bestätigst du dort.':'Open this draft in your email app? You confirm sending there.';
     const preview=`${context.senderEmail}\n${resolution.payload?.subject}\n\n${result.text}\n\n${prompt}`;
     if(actionSummary)actionSummary.textContent=preview;if(actionPanel)actionPanel.hidden=false;
-    recordConversation(text,`${result.text}\n\n${prompt}`);const spoken=await speakRuntimeMessage(`${result.text} ${prompt}`,'reply-draft-preview');
+    const spoken=await speakRuntimeMessage(prompt,'reply-draft-preview');
     if(!spoken||disposed||!androidConfirmation.hasPending())return false;
     response.textContent=preview;panel.hidden=false;return true;
-   }catch(error){
+   }catch{
     if(disposed||sequence!==requestSequence)return false;
     const message=language==='ro'?'Nu am putut pregăti ciorna. Nu am trimis niciun mesaj. Încearcă din nou.':'The draft could not be prepared. No message was sent. Please try again.';
-    recordConversation(text,message);await speakRuntimeMessage(message,'reply-draft-failed');return false;
+    await speakRuntimeMessage(message,'reply-draft-failed');return false;
    }finally{window.clearTimeout(timeout);if(activeRequest===controller)activeRequest=undefined;}
   }
   async function confirmPendingAction(){
-    const prepared=androidConfirmation.consume();if(prepared){if(actionPanel)actionPanel.hidden=true;const result=await executeAndroidAction(prepared.text,prepared.resolution,{agmConfirmed:true});const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return;}
+    const prepared=androidConfirmation.consume();const executionSequence=requestSequence;if(prepared){if(actionPanel)actionPanel.hidden=true;const result=await executeAndroidAction(prepared.text,prepared.resolution,{agmConfirmed:true,stillAuthorized:()=>!disposed&&executionSequence===requestSequence});if(disposed||executionSequence!==requestSequence)return;const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return;}
   if(!pendingAction)return;
   if(!isPremiumNavigationAllowed('carMover')){pendingAction=undefined;if(actionPanel)actionPanel.hidden=true;response.textContent='Accesul Car Mover nu este acordat. Deschid fluxul de acces.';panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return;}
   pendingAction=undefined;if(actionPanel)actionPanel.hidden=true;window.history.pushState({},'', '/car-mover');window.dispatchEvent(new PopStateEvent('popstate'));

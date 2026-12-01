@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url),{build}=createRequire(require.resolve('vite/package.json'))('esbuild');
+const storage=new Map();let subject='user-a';globalThis.sessionStorage={getItem:()=>'.'+Buffer.from(JSON.stringify({sub:subject,companyId:'synthetic-company'})).toString('base64url')+'.'};globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
+const bundle=await build({entryPoints:[new URL('../src/application-access/android-app-preferences.ts',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1')],bundle:true,write:false,platform:'node',format:'esm'});
+const m=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+assert.equal(m.preferredAppPackage('NAVIGATION'),undefined);m.saveAppPreference('NAVIGATION',{appName:'Maps',packageName:'com.google.android.apps.maps'});assert.equal(m.preferredAppPackage('NAVIGATION'),'com.google.android.apps.maps');assert.equal(m.preferredAppPackage('NAVIGATION','TOMTOM'),undefined);
+subject='user-b';assert.equal(m.preferredAppPackage('NAVIGATION'),undefined);subject='user-a';assert.equal(m.preferredAppPackage('NAVIGATION'),'com.google.android.apps.maps');
+m.saveAppPreference('SHARE',{appName:'WhatsApp',packageName:'com.whatsapp'});assert.equal(m.preferredAppPackage('SHARE',undefined,'text/plain'),'com.whatsapp');assert.equal(m.preferredAppPackage('SHARE',undefined,'application/pdf','content://test/document'),undefined);
+assert.throws(()=>m.saveAppPreference('SHARE',{appName:'Bank',packageName:'com.example.bank'}),/BLOCKED/);assert.throws(()=>m.saveAppPreference('SHARE',{appName:'Bad',packageName:'not a package'}),/BLOCKED/);
+m.saveAppPreference('NAVIGATION',undefined);assert.equal(m.preferredAppPackage('NAVIGATION'),undefined);
+console.log('PASS: scoped preference persistence, account isolation, explicit provider priority, file isolation, blocked/invalid target, reset. Synthetic storage only.');

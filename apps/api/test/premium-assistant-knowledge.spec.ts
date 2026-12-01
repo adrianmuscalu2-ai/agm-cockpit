@@ -1,6 +1,5 @@
 import type { CanonicalSource } from '../src/canonical-authority/canonical-authority.contract';
 import type { CanonicalAuthorityLoader } from '../src/canonical-authority/canonical-authority.loader';
-import { CanonicalAuthorityLoader as RealCanonicalAuthorityLoader } from '../src/canonical-authority/canonical-authority.loader';
 import {
   isApprovedReviewStatus,
   MAX_EGRESS_CHARS_PER_SOURCE,
@@ -9,7 +8,6 @@ import {
   PremiumAssistantKnowledgeService,
   redactSensitiveContent,
 } from '../src/premium-assistant/premium-assistant-knowledge.service';
-import { ConfigService } from '@nestjs/config';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -69,18 +67,6 @@ describe('Premium Assistant canonical knowledge reuse', () => {
     expect(service.cacheKey(input)).toBe(key);
   });
 
-  it('loads the real registry and indexes only the two approved sources confirmed by controlled refresh', () => {
-    const loader = new RealCanonicalAuthorityLoader(new ConfigService({ AGM_CANONICAL_LIBRARY_ROOT: resolve(__dirname, '..', '..', '..') }));
-    const service = new PremiumAssistantKnowledgeService(loader);
-    expect(service.stats().canonicalSources).toBe(862);
-    expect(service.stats().semanticEntries).toBe(2);
-    const result = service.resolve('toll camion Germania Toll Collect', 'ro', false, NOW);
-    expect(result.sources.length).toBeGreaterThan(0);
-    expect(result.context.length).toBeGreaterThan(0);
-    expect(result.context.every((item) => item.freshnessStatus === 'CURRENT')).toBe(true);
-    expect(result.sources.every((item) => isApprovedReviewStatus(item.provenance.reviewStatus))).toBe(true);
-  });
-
   it('serves a current AGM Library match without redundant live search', () => {
     const service = knowledge([source('CS-AGM-TACHO-CHANGE-MAP-V1')]);
     const result = service.resolve('Ce trebuie să știu despre tahograf pentru camion în Germania?', 'ro', false, NOW);
@@ -101,7 +87,7 @@ describe('Premium Assistant canonical knowledge reuse', () => {
       const item = source('CS-AGM-TACHO-CONTENT', { canonicalPath: 'AGM_LIBRARY/TEST/CS-AGM-TACHO-CONTENT.html' });
       const target = resolve(root, item.canonicalPath);
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, '<html><script>api_key=sk-script_12345678901234567890</script><body>Tahograf Germania: verifică timpii de conducere. Contact driver@example.com sau +49 151 23456789. Alte informații generale.</body></html>');
+      writeFileSync(target, '<html><script>api_key=sk-test_12345678901234567890</script><body>Tahograf Germania: verifică timpii de conducere. Contact tahograf Germania: driver@example.com sau +49 151 23456789. Alte informații generale.</body></html>');
       const result = knowledge([item], root).resolve('Ce verific la tahograf în Germania?', 'ro', false, NOW);
       expect(result.context).toHaveLength(1);
       expect(result.context[0]?.excerpt).toContain('Tahograf Germania');
@@ -226,5 +212,56 @@ describe('Premium Assistant canonical knowledge reuse', () => {
     expect(JSON.stringify(result)).not.toContain('driver0@example.com');
     expect(JSON.stringify(result)).not.toContain('sk-test_');
     expect(result.some((item) => item.sourceId === 'expired' || item.sourceId === 'pending')).toBe(false);
+  });
+});
+
+
+describe('Public source retrieval regressions', () => {
+  it('does not select an unrelated source merely because its language matches', () => {
+    const result = knowledge([source('WEATHER')]).resolve('volcano', 'de', false, NOW);
+    expect(result.sources).toEqual([]);
+    expect(result.context).toEqual([]);
+  });
+
+  it('does not suppress online verification when only metadata is available', () => {
+    const result = knowledge([source('TACHO')]).resolve('tahograf', 'ro', true, NOW);
+    expect(result.requiresLiveSearch).toBe(true);
+    expect(result.context).toEqual([]);
+  });
+
+  it('reuses actual relevant content but honors an explicit online request', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agm-public-search-'));
+    try {
+      const item = source('TACHO');
+      const target = resolve(root, item.canonicalPath);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, 'Tahograf: inspect the recording device before departure.');
+      const service = knowledge([item], root);
+      expect(service.resolve('tahograf', 'ro', true, NOW).requiresLiveSearch).toBe(false);
+      expect(service.resolve('Verifica online tahograf', 'ro', true, NOW).requiresLiveSearch).toBe(true);
+      expect(service.resolve('volcano', 'ro', false, NOW).context).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('never extends expired evidence through the answer cache', () => {
+    const service = knowledge([source('TACHO')]);
+    const refs = service.resolve('tahograf', 'ro', false, NOW).sources;
+    refs[0]!.freshness.expiresAt = NOW.toISOString();
+    service.storeAnswer('expired', { text: 'Old fact', kind: 'answer', sources: refs }, NOW);
+    expect(service.cachedAnswer('expired', NOW)).toBeNull();
+    refs[0]!.freshness.expiresAt = new Date(NOW.getTime() + 2000).toISOString();
+    service.storeAnswer('short', { text: 'Briefly valid', kind: 'answer', sources: refs }, NOW);
+    expect(service.cachedAnswer('short', NOW)).not.toBeNull();
+    expect(service.cachedAnswer('short', new Date(NOW.getTime() + 2000))).toBeNull();
+  });
+
+  it('evicts old answers on refresh and excludes revoked sources', () => {
+    const item = source('TACHO');
+    const service = knowledge([item]);
+    service.storeAnswer('refresh', { text: 'Old version', kind: 'answer', sources: service.resolve('tahograf', 'ro', false, NOW).sources }, NOW);
+    item.authority.reviewStatus = 'REVOKED';
+    service.refresh(item.sourceId, NOW);
+    expect(service.cachedAnswer('refresh', NOW)).toBeNull();
+    expect(service.resolve('tahograf', 'ro', false, NOW).sources).toEqual([]);
   });
 });

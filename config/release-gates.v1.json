@@ -25,7 +25,7 @@
     "pnpm --filter @agm/web test:final-language-wave",
     "pnpm --filter @agm/web test:final-language-agents",
     "node scripts/validate-source-freshness-alert-rule.mjs",
-    "node scripts/validate-premium-assistant-source-refresh.mjs",
+    "node scripts/validate-premium-assistant-source-refresh.mjs --active-release",
     "node scripts/classify-rc-workspace.mjs",
     "pnpm release:freeze-check",
     "pnpm --filter @agm/web android:release-preflight",

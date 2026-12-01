@@ -5,6 +5,7 @@ import {
   validateLinguisticResourceEvidence,
 } from '@agm/shared';
 import { Injectable, Optional } from '@nestjs/common';
+import { isVerifiedRecovery } from './recovery-result';
 import { AcpmObserver } from '../acpm/acpm.observer';
 import { inspectCredentialReadiness } from './credential-readiness';
 import { ACPM_COMPONENT_KINDS, type AcpmEvent } from '@agm/shared';
@@ -463,12 +464,15 @@ export class OperationalAgentDutyRunner {
   }
 
   private async recoveryDuty(ctx: RequestContext, probeId: string): Promise<DutyOutcome> {
-    const [runbooks, latestExecution] = await Promise.all([
+    const [runbooks, latestExecution, latestFailure] = await Promise.all([
       this.prisma.recoveryRunbook.findMany({ where: { companyId: ctx.companyId, status: 'APPROVED' }, select: { id: true, runbookKey: true, version: true } }),
-      this.prisma.recoveryExecution.findFirst({ where: { companyId: ctx.companyId }, orderBy: { startedAt: 'desc' }, select: { id: true, status: true, completedAt: true } }),
+      this.prisma.recoveryExecution.findFirst({ where: { companyId: ctx.companyId }, orderBy: { startedAt: 'desc' }, select: { id: true, status: true, completedAt: true, result: true } }),
+      this.prisma.authorityAuditJournal.findFirst({ where: { companyId: ctx.companyId, eventType: { in: ['RECOVERY_RUNBOOK_FAILED', 'RECOVERY_RUNBOOK_BLOCKED'] } }, orderBy: { occurredAt: 'desc' }, select: { eventId: true, occurredAt: true } }),
     ]);
-    const passed = runbooks.length > 0;
-    return outcome('Evaluate approved recovery queue and executable runbook boundary', passed, [`ComponentHeartbeat:${probeId}`, ...runbooks.map((runbook) => `RecoveryRunbook:${runbook.id}`), ...(latestExecution ? [`RecoveryExecution:${latestExecution.id}`] : [])], { approvedRunbooks: runbooks.length, latestExecutionStatus: latestExecution?.status ?? 'NO_EXECUTION_REQUIRED' });
+    const executionVerified = Boolean(latestExecution?.status === 'COMPLETED' && latestExecution.completedAt && isVerifiedRecovery(latestExecution.result));
+    const newerFailure = Boolean(latestFailure && (!latestExecution?.completedAt || latestFailure.occurredAt >= latestExecution.completedAt));
+    const passed = runbooks.length > 0 && executionVerified && !newerFailure;
+    return outcome('Verify persisted recovery execution evidence', passed, [`ComponentHeartbeat:${probeId}`, ...runbooks.map((runbook) => `RecoveryRunbook:${runbook.id}`), ...(latestExecution ? [`RecoveryExecution:${latestExecution.id}`] : []), ...(newerFailure ? [`AuthorityAuditJournal:${latestFailure!.eventId}`] : [])], { approvedRunbooks: runbooks.length, latestExecutionStatus: latestExecution?.status ?? 'NO_EXECUTION_EVIDENCE', executionVerified, newerFailure });
   }
 
   private async opportunityDuty(agentId: string, ctx: RequestContext, probeId: string): Promise<DutyOutcome> {

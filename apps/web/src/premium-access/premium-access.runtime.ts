@@ -33,7 +33,11 @@ const passwordValidationCopy = {
 export function bindPremiumAccessRuntime(language: BasicLanguageCode = 'ro') {
   const text: RuntimeCopy = language in runtimeCopy ? runtimeCopy[language as keyof typeof runtimeCopy] : runtimeCopy.en;
   const root = document.querySelector<HTMLElement>('[data-access-enforcement]');
-  if (!root || !apiBaseUrl) return;
+  if (!root) return;
+  if (!apiBaseUrl) {
+    root.querySelectorAll('form').forEach(form => form.addEventListener('submit', event => { event.preventDefault(); setState(root, 'unavailable', text.network); }));
+    return;
+  }
   bindPasswordRecovery(apiBaseUrl, language);
   const client = createPremiumAccessClient({ apiBaseUrl, fetch: window.fetch.bind(window), sessionStorage: window.sessionStorage });
   const form = root.querySelector<HTMLFormElement>('[data-access-login]');

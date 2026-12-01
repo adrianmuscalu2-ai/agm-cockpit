@@ -1,0 +1,62 @@
+import {
+  createAgmDataExport,
+  parseAndValidateAgmDataExport,
+  previewAgmRestore,
+  restoreAgmDataMergeOnly,
+  serializeAgmDataExport,
+} from '../src/data-portability/data-portability';
+
+class MemoryStorage implements Storage {
+  private readonly values = new Map<string, string>();
+  [name: string]: unknown;
+  get length() { return this.values.size; }
+  clear() { this.values.clear(); }
+  getItem(key: string) { return this.values.get(key) ?? null; }
+  key(index: number) { return [...this.values.keys()][index] ?? null; }
+  removeItem(key: string) { this.values.delete(key); }
+  setItem(key: string, value: string) { this.values.set(key, value); }
+}
+
+const local = new MemoryStorage();
+const session = new MemoryStorage();
+local.setItem('agm.profile.settings', JSON.stringify({ displayName: 'Test', email: 'test@example.test' }));
+local.setItem('agm.contact-manager.contacts', JSON.stringify([{ id: 'existing', name: 'Existing' }]));
+local.setItem('agm.auth.accessToken', 'must-not-export');
+session.setItem('agm.profile.preferredLanguage', 'ro');
+session.setItem('agm.admin.session', 'must-not-export');
+
+const exported = await createAgmDataExport(local, session, '2026-10-23T00:00:00.000Z');
+if ('agm.auth.accessToken' in exported.included.localStorage) throw new Error('credential exported');
+if ('agm.admin.session' in exported.included.sessionStorage) throw new Error('session credential exported');
+const serialized = serializeAgmDataExport(exported);
+const parsed = await parseAndValidateAgmDataExport(serialized);
+const preview = previewAgmRestore(parsed, new MemoryStorage(), new MemoryStorage());
+if (!preview.localKeysToAdd.includes('agm.profile.settings')) throw new Error('profile preview missing');
+
+const targetLocal = new MemoryStorage();
+const targetSession = new MemoryStorage();
+targetLocal.setItem('agm.contact-manager.contacts', JSON.stringify([{ id: 'existing', name: 'Existing' }]));
+const withNewContact = JSON.parse(serialized) as typeof exported;
+withNewContact.included.localStorage['agm.contact-manager.contacts'] = JSON.stringify([
+  { id: 'existing', name: 'Changed in source' },
+  { id: 'new', name: 'New' },
+]);
+// Recreate the envelope through the public parser contract after changing synthetic data.
+const synthetic = await createAgmDataExport(
+  Object.assign(new MemoryStorage(), { getItem: (key: string) => withNewContact.included.localStorage[key] ?? null }),
+  session,
+  '2026-10-23T00:00:00.000Z',
+);
+await restoreAgmDataMergeOnly(synthetic, targetLocal, targetSession);
+const restored = JSON.parse(targetLocal.getItem('agm.contact-manager.contacts') || '[]') as Array<{ id: string }>;
+if (restored.length !== 2 || restored[0]?.id !== 'existing' || restored[1]?.id !== 'new') throw new Error('contact merge failed');
+
+const tampered = serialized.replace('2026-10-23T00:00:00.000Z', '2026-10-23T00:00:01.000Z');
+try {
+  await parseAndValidateAgmDataExport(tampered);
+  throw new Error('tampered export accepted');
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes('Integritatea')) throw error;
+}
+
+console.log('AGM data portability: PASS (export, credential exclusion, integrity, preview, merge-only restore)');

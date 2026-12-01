@@ -2,19 +2,23 @@ import type { ActiveDriverContext, AndroidActionResolution } from '../android-ac
 import type { BasicLanguageCode } from '../language-registry';
 import type { PremiumAssistantClientRequest } from './premium-assistant.client';
 
+export function isExplicitReplyBody(text: string) {
+  return /^(?:mesaj|message|nachricht|r[ăa]spuns|reply|antwort)\s*:/iu.test(text.trim());
+}
+
 export function isReplyDraftRequest(text: string, hasMessageContext = false) {
   const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const explicitReply = /\b(?:raspunde|reply|antworte)\b.*\b(?:email|e-mail|mail|mesaj|message|nachricht)\b/.test(value);
   const contextualReply = /\b(?:raspunde(?:-i)?\s+ca|reply\s+that|antworte\s+dass)\b/.test(value)
     || /\b(?:redacteaza|pregateste|compune|scrie|draft|write|compose)\b.*\b(?:raspuns|reply|antwort)\b/.test(value);
-  return explicitReply || (hasMessageContext && contextualReply);
+  return isExplicitReplyBody(text) || explicitReply || (hasMessageContext && contextualReply);
 }
 
-export function replyDraftRequest(text: string, context: ActiveDriverContext, language: BasicLanguageCode, previousDraft?: string): PremiumAssistantClientRequest {
+export function replyDraftRequest(text: string, language: BasicLanguageCode): PremiumAssistantClientRequest {
   return {
     productId: 'agm-cockpit', moduleId: 'premium-cockpit', language, task: 'DRAFT_REPLY',
-    confirmedText: text.slice(0, 2000),
-    history: [{ role: 'user', text: JSON.stringify({ originalMessage: (context.shareText || context.answerText).slice(0, 2500), subject: context.subject.slice(0, 200) }).slice(0, 4000) }, ...(previousDraft ? [{ role: 'assistant' as const, text: previousDraft.slice(0, 4000) }] : [])],
+    confirmedText: text,
+    history: [],
   };
 }
 

@@ -116,7 +116,7 @@ jobs:
         run: sudo python3 -m unittest discover -s apps/api/test -p test_atlas_custody.py
       - name: Validate periodic credential custody with isolated fixtures
         run: sudo python3 -m unittest discover -s apps/api/test -p test_credential_maintenance.py
-      - run: node scripts/validate-premium-assistant-source-refresh.mjs
+      - run: node scripts/validate-premium-assistant-source-refresh.mjs --active-release
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm rescue:browser-preflight
       - run: node scripts/test-agmatcc-voice-browser.mjs

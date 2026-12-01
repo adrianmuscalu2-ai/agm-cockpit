@@ -94,6 +94,11 @@
 
         </activity>
 
+        <activity android:name=".AgmaLockedAssistantActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.lockedassistant"
+            android:theme="@style/AppTheme.NoActionBarLaunch" />
+
         <service
             android:name=".AgmaVoiceInteractionService"
             android:label="@string/agma_assistant_name"
@@ -130,8 +135,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+        <receiver android:name=".AgmaReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -139,4 +155,5 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 </manifest>

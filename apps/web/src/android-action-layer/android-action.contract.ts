@@ -46,6 +46,7 @@ export type AndroidActionPayload = {
 };
 
 export type AndroidActionResolution = {
+  proposalId?: string;
   contractVersion: 'android-action-resolution.v1';
   status: AndroidActionResolutionStatus;
   action?: AndroidActionKind;

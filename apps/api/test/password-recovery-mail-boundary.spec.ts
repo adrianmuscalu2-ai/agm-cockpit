@@ -14,10 +14,11 @@ describe('Recovery email ownership boundary',()=>{
       else value=route.includes('ordinary')?normal:recovery;
       return new Response(JSON.stringify(value),{status:200});
     }) as never);
-    const messages=operation==='readHistory'?await provider.readHistory('history','event')
-      :operation==='readThread'?await provider.readThread('thread')
-      :operation==='searchInbox'?await provider.searchInbox('')
-      :await provider.readRecent();
+    const allow = async (ids: readonly string[]) => ids;
+    const messages=operation==='readHistory'?await provider.readHistory('history','event',allow)
+      :operation==='readThread'?await provider.readThread('thread',allow)
+      :operation==='searchInbox'?await provider.searchInbox('',10,allow)
+      :await provider.readRecent(undefined,allow);
     expect(messages).toHaveLength(1);
     expect(JSON.stringify(messages)).toContain('Normal business message');
     expect(JSON.stringify(messages)).not.toContain('password-reset');

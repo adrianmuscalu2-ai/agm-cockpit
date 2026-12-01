@@ -26,3 +26,87 @@
                    ],
     "event":  "bootstrap.completed"
 }
+{
+    "correlationId":  "46e58e0c-2d25-46c0-b1ee-a5aa1dfec652",
+    "timestamp":  "2026-11-23T13:13:36.4129547Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}
+{
+    "correlationId":  "5ad9876e-d7ef-43db-b7d9-cf030592939c",
+    "timestamp":  "2026-11-23T13:13:23.4879368Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}
+{
+    "correlationId":  "c504588e-3c9c-4749-bced-585f8b92e5de",
+    "timestamp":  "2026-11-24T21:42:34.2126496Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}
+{
+    "correlationId":  "aae9e898-809c-46bc-bfed-9f3f8f43501d",
+    "timestamp":  "2026-11-24T21:42:42.0909732Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}
+{
+    "correlationId":  "1d1a5c96-8fe3-4a22-a79d-774d802a0f7e",
+    "timestamp":  "2026-11-27T21:09:04.4970199Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}
+{
+    "correlationId":  "cdfc23b1-6b96-475e-86fe-38440c368b13",
+    "timestamp":  "2026-11-27T21:09:24.0549453Z",
+    "components":  [
+                       "turn",
+                       "rollback",
+                       "release-operations",
+                       "guardian",
+                       "bootstrap",
+                       "telemetry",
+                       "validator"
+                   ],
+    "event":  "bootstrap.completed"
+}

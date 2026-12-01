@@ -1,3 +1,4 @@
+import { clearLocalReminders } from '../premium-voice-shell/native-reminders';
 import type { AccessEntitlementSnapshot } from './premium-access.contract';
 
 export const USER_ACCESS_TOKEN_KEY = 'agm.auth.accessToken';
@@ -26,7 +27,7 @@ export function createPremiumAccessClient(input: {
 
   return {
     hasSession: () => Boolean(input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY)),
-    logout: async () => { input.sessionStorage.removeItem(USER_ACCESS_TOKEN_KEY); await input.fetch(`${baseUrl}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); },
+    logout: async () => { await clearLocalReminders().catch(() => undefined); input.sessionStorage.removeItem(USER_ACCESS_TOKEN_KEY); await input.fetch(`${baseUrl}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); },
     async login(email: string, password: string): Promise<UserIdentity> {
       const payload = await request<{ accessToken: string; user: UserIdentity }>('/auth/login', {
         method: 'POST',

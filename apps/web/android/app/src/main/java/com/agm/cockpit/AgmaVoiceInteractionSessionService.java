@@ -18,27 +18,38 @@ public final class AgmaVoiceInteractionSessionService extends VoiceInteractionSe
     @Override
     public VoiceInteractionSession onNewSession(Bundle args) {
         return new VoiceInteractionSession(this) {
+            private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+            private Runnable openAssistant;
+            private boolean receivedContext;
             @Override
             public void onPrepareShow(Bundle sessionArgs, int showFlags) {
                 setUiEnabled(false);
+                receivedContext=false;
+                AgmaTransportContext.begin();
+            }
+
+            @Override
+            public void onHandleAssist(VoiceInteractionSession.AssistState state) {
+                android.app.KeyguardManager keyguard=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                if(keyguard!=null && !keyguard.isDeviceLocked() && state.getIndex()==0) {
+                    AgmaTransportContext.capture(state.getAssistStructure());
+                    receivedContext=true;
+                    if(openAssistant!=null) { handler.removeCallbacks(openAssistant); openAssistant.run(); openAssistant=null; }
+                }
             }
 
             @Override
             public void onShow(Bundle sessionArgs, int showFlags) {
                 android.app.KeyguardManager keyguard = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-                if (keyguard != null && keyguard.isDeviceLocked()) {
-                    // A wake word is not authentication. Keep private AGM pages
-                    // behind the system lock, while acknowledging the invocation.
-                    setUiEnabled(true);
-                    android.widget.TextView message = new android.widget.TextView(AgmaVoiceInteractionSessionService.this);
-                    message.setText("AGMa este aici. Deblochează telefonul pentru conversație.");
-                    message.setTextSize(22);
-                    message.setPadding(36, 36, 36, 36);
-                    message.setBackgroundColor(android.graphics.Color.WHITE);
-                    message.setTextColor(android.graphics.Color.BLACK);
-                    setContentView(message);
+                if (keyguard == null || keyguard.isDeviceLocked()) {
+                    Intent locked = new Intent(AgmaVoiceInteractionSessionService.this, AgmaLockedAssistantActivity.class);
+                    locked.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startAssistantActivity(locked);
+                    hide();
                     return;
                 }
+                openAssistant = () -> {
+                openAssistant = null;
                 Intent intent = new Intent(
                     AgmaVoiceInteractionSessionService.this,
                     MainActivity.class
@@ -54,6 +65,14 @@ public final class AgmaVoiceInteractionSessionService extends VoiceInteractionSe
                 Log.i(TAG, "Opening the existing AGM voice surface from Android assistant authority");
                 startAssistantActivity(intent);
                 hide();
+                };
+                if(AgmaTransportContext.enabled() && (showFlags & SHOW_WITH_ASSIST)!=0 && !receivedContext) handler.postDelayed(openAssistant,1200);
+                else { openAssistant.run(); openAssistant=null; }
+            }
+
+            @Override public void onDestroy() {
+                handler.removeCallbacksAndMessages(null);
+                super.onDestroy();
             }
         };
     }

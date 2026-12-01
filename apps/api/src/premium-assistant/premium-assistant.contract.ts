@@ -51,6 +51,8 @@ export type GmailActionContext = {
 };
 
 export type PremiumAssistantResponse = {
+  actionProposal?: import('@agm/shared').AssistantActionProposal;
+  conversation?: { status: 'NEW' | 'RESTORED' | 'UNAVAILABLE'; persistence: 'EPHEMERAL'; ttlSeconds: number };
   contractVersion: typeof PREMIUM_ASSISTANT_CONTRACT.version;
   kind: 'answer' | 'clarification';
   text: string;
