@@ -10,7 +10,7 @@ const migrationsRoot = resolve(repositoryRoot, 'prisma/migrations');
 const gmailReplayCandidate = '20261125210000_gmail_replay_suppression';
 const gmailReplayCandidateSha256 = 'a3640207ecc62fcaa432d9a6094509f829eefc215e50c00da8974a384ca448ef';
 const operationalLinguistMandateCandidate = '20261201180000_reconcile_operational_linguist_v1_mandates';
-const operationalLinguistMandateCandidateSha256 = 'aae192b7d707b4af7246acf0444094063964380ef194647c6c610c2090843b43';
+const operationalLinguistMandateCandidateSha256 = '734084aac6c9ba69e29b7522f7d3db51e8fc1c1413d223cc7569ceb935993946';
 
 describe('DATA-001 persistence contract', () => {
   it('keeps PostgreSQL as the explicit datasource provider', () => {
@@ -62,7 +62,7 @@ describe('DATA-001 persistence contract', () => {
     expect(createHash('sha256').update(sql).digest('hex')).toBe(operationalLinguistMandateCandidateSha256);
     const value = sql.toString('utf8');
     expect(value).toContain("ON CONFLICT (\"companyId\", \"mandateKey\") DO UPDATE");
-    for (const identity of ['premium-linguist-it', 'premium-linguist-es', 'premium-linguist-sv']) {
+    for (const identity of ['agm.authority.control-plane', 'premium-linguist-it', 'premium-linguist-es', 'premium-linguist-sv']) {
       expect(value).toContain(identity);
     }
   });

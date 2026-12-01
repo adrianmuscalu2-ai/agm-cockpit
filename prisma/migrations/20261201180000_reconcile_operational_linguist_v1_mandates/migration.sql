@@ -45,6 +45,7 @@ SELECT
   1
 FROM (
   VALUES
+    ('a6520000-0000-4000-8000-000000000004'::uuid, 'operational-acp-control-plane-v1', 'premium.authority', 'agm.authority.control-plane'),
     ('a6520000-0000-4000-8000-000000000001'::uuid, 'operational-linguist-it-v1', 'premium.linguistic.it', 'premium-linguist-it'),
     ('a6520000-0000-4000-8000-000000000002'::uuid, 'operational-linguist-es-v1', 'premium.linguistic.es', 'premium-linguist-es'),
     ('a6520000-0000-4000-8000-000000000003'::uuid, 'operational-linguist-sv-v1', 'premium.linguistic.sv', 'premium-linguist-sv')
