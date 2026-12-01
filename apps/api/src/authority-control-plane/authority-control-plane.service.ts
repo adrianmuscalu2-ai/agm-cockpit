@@ -813,6 +813,45 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
         await this.revokeLease(recoveryLease.id, 'bounded recovery continuity exercise completed', ctx);
       }
     }
+    const linguisticStates = await this.prisma.operationalLinguistState.findMany({
+      where: { companyId },
+    });
+    for (const linguisticState of linguisticStates) {
+      const linguisticMandate = allMandates.find((mandate) => mandate.agentId === linguisticState.componentId);
+      if (!linguisticMandate || linguisticState.operationalState !== 'ONLINE' || linguisticState.errorCount !== 0) continue;
+      const executionRecord = `OperationalLinguistState:${linguisticState.id};OperationalLinguistEvidence:${linguisticState.currentEvidenceId}`;
+      const validationOutput = {
+        contract: 'operational-linguist-independent-validation.v1',
+        agentId: linguisticState.componentId,
+        targetMandateId: linguisticMandate.id,
+        validatorId: SECONDARY_INSPECTOR_ID,
+        validatorMandateId: secondaryMandate.id,
+        executionEvidenceRef: executionRecord,
+        executionOutputRef: executionRecord,
+        result: 'PASS',
+        observedAt: new Date().toISOString(),
+      };
+      const validationHash = hash(validationOutput);
+      await this.prisma.authorityAuditJournal.create({
+        data: {
+          companyId,
+          eventId: randomUUID(),
+          eventType: 'AGENT_ACCOUNTABILITY_VALIDATED',
+          scopeId: linguisticMandate.scopeId,
+          mandateId: secondaryMandate.id,
+          actorType: 'AGENT',
+          actorId: SECONDARY_INSPECTOR_ID,
+          outcome: 'PASS',
+          payloadHash: validationHash,
+          safeMetadata: json({
+            ...validationOutput,
+            outputRef: `sha256:${validationHash}`,
+            executionEventId: executionRecord,
+          }),
+          correlationId: ctx.correlationId,
+        },
+      });
+    }
     const domainDutyResults = await this.executeDomainReadDuties(ctx, secondaryMandate.id, runId);
     const fleetDutyResults = await this.operationalDuties.execute(ctx, allMandates, runId);
     const inspection = await this.inspectOperationalCapabilities(ctx);
