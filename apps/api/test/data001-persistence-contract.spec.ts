@@ -9,6 +9,8 @@ const migrationsRoot = resolve(repositoryRoot, 'prisma/migrations');
 // Local candidate only. Production approval does not follow from this integrity check.
 const gmailReplayCandidate = '20261125210000_gmail_replay_suppression';
 const gmailReplayCandidateSha256 = 'a3640207ecc62fcaa432d9a6094509f829eefc215e50c00da8974a384ca448ef';
+const operationalLinguistMandateCandidate = '20261201180000_reconcile_operational_linguist_v1_mandates';
+const operationalLinguistMandateCandidateSha256 = 'aae192b7d707b4af7246acf0444094063964380ef194647c6c610c2090843b43';
 
 describe('DATA-001 persistence contract', () => {
   it('keeps PostgreSQL as the explicit datasource provider', () => {
@@ -36,6 +38,7 @@ describe('DATA-001 persistence contract', () => {
     expect(directories).toEqual([
       ...DATA001_PERSISTENCE_CONTRACT.expectedMigrations.map(([name]) => name),
       gmailReplayCandidate,
+      operationalLinguistMandateCandidate,
     ].sort());
     for (const [name, expectedHash] of DATA001_PERSISTENCE_CONTRACT.expectedMigrations) {
       const sql = readFileSync(resolve(migrationsRoot, name, 'migration.sql'));
@@ -52,6 +55,16 @@ describe('DATA-001 persistence contract', () => {
     const model = modelBody(schema, 'GmailReplaySuppression');
     expect(model).toMatch(/@@id\(\[companyId, digest\]\)/);
     expect(model).toMatch(/@@unique\(\[companyId, messageId\]\)/);
+  });
+
+  it('pins the additive operational linguist mandate reconciliation', () => {
+    const sql = readFileSync(resolve(migrationsRoot, operationalLinguistMandateCandidate, 'migration.sql'));
+    expect(createHash('sha256').update(sql).digest('hex')).toBe(operationalLinguistMandateCandidateSha256);
+    const value = sql.toString('utf8');
+    expect(value).toContain("ON CONFLICT (\"companyId\", \"mandateKey\") DO UPDATE");
+    for (const identity of ['premium-linguist-it', 'premium-linguist-es', 'premium-linguist-sv']) {
+      expect(value).toContain(identity);
+    }
   });
 
   it('contains no destructive operation in the approved migration baseline', () => {
