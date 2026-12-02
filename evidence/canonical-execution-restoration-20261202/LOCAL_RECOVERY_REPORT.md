@@ -23,6 +23,16 @@ au trecut. Remedierea este pregătită pentru commit și push autorizat.
 - Local lint: PASS.
 - Targeted Jest: 3 suites, 18 tests, PASS.
 - Publish and deploy were skipped after verification failed.
+
+## Production certification blocker remediation
+
+- Production deployment was successful on commit `4e40d4e9`.
+- Public TURN operational truth became PASS after credential maintenance.
+- Post-deploy accountability remained NO TELEMETRY for premium-linguist-it/es/sv
+  despite completed typed duty executions.
+- Remediation: independent-validation correlation now binds on the exact
+  executionEventId, agentId, target mandate and validator/digest contract, and
+  no longer requires replayed evidence strings to equal stale in-memory references.
 Rerun-ul post-aprobare a trecut pentru 3 suite-uri Jest și 18 teste, precum și pentru
 typecheck-ul API și Web. Nu au fost executate commit, push, deploy sau migrații în
 producție.

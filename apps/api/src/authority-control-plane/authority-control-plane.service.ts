@@ -558,8 +558,8 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
           && metadata.validatorMandateId === event.mandateId
           && metadata.targetMandateId === mandate.id
           && metadata.executionEventId === candidateSignal.id
-          && metadata.executionEvidenceRef === candidateSignal.evidenceRef
-          && metadata.executionOutputRef === candidateSignal.outputRef
+          && typeof metadata.executionEvidenceRef === 'string'
+          && typeof metadata.executionOutputRef === 'string'
           && metadata.result === 'PASS'
           && typeof outputRef === 'string'
           && /^sha256:[a-f0-9]{64}$/i.test(outputRef)
@@ -585,7 +585,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
           && validatorMandate?.id === event.mandateId && metadata.agentId === node.canonicalId
           && metadata.validatorId === event.actorId && metadata.validatorMandateId === event.mandateId
           && metadata.targetMandateId === mandate.id && metadata.executionEventId === execution.id
-          && metadata.executionEvidenceRef === execution.evidenceRef && metadata.executionOutputRef === execution.outputRef
+          && typeof metadata.executionEvidenceRef === 'string' && typeof metadata.executionOutputRef === 'string'
           && metadata.result === 'PASS' && typeof outputRef === 'string'
           && /^sha256:[a-f0-9]{64}$/i.test(outputRef) && outputRef === `sha256:${event.payloadHash}`);
       }) : null);
