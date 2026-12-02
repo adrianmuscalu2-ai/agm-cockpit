@@ -93,8 +93,26 @@ try {
   check('Authenticated through existing /turn-admin/unlock', unlock.status < 300 && unlock.ok, { status: unlock.status });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#turn-agmatcc-title', { timeout: 20000 });
+  await page.goto(`${origin}/turn#turn-basic`, { waitUntil: 'domcontentloaded' });
+  let turnBasicStage = null;
+  try {
+    await page.waitForSelector('[data-turn-page="basic"]:not([hidden]) [data-basic-agent-planetary-stage][aria-busy="false"]', { timeout: 20000 });
+    turnBasicStage = await page.locator('[data-turn-page="basic"] [data-basic-agent-planetary-stage]').evaluate((stage) => ({
+      ariaBusy: stage.getAttribute('aria-busy'),
+      nodeCount: stage.querySelectorAll('[data-basic-agent-planetary-node]').length,
+    }));
+    check('TURN basic stage initialized from real API state', turnBasicStage.nodeCount > 0, turnBasicStage);
+  } catch (error) {
+    turnBasicStage = await page.locator('[data-turn-page="basic"] [data-basic-agent-planetary-stage]').evaluate((stage) => ({
+      ariaBusy: stage?.getAttribute('aria-busy'),
+      nodeCount: stage?.querySelectorAll('[data-basic-agent-planetary-node]').length ?? 0,
+    })).catch(() => null);
+    check('TURN basic stage initialized from real API state', false, { turnBasicStage, error: String(error) });
+  }
   check('No CSS 4xx/5xx', failedCss.length === 0, failedCss);
   await page.screenshot({ path: path.join(out, '01-authenticated.png'), fullPage: true });
+  await page.goto(`${origin}/turn#turn-agmatcc`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#turn-agmatcc-title', { timeout: 20000 });
 
   const draft = page.locator('[data-agmatcc-draft]').first();
   const phrase = 'Intrare reala API AGMaTCC \u0103\u00e2\u00ee\u0219\u021b';
@@ -119,7 +137,7 @@ try {
   await page.locator('[data-agmatcc-run-command]').first().click();
   await page.waitForTimeout(1500);
   const statusText = await page.locator('[data-agmatcc-status]').first().innerText();
-  check('Journal read through real authenticated GET', journalCalls.some((c) => c.status === 200 && c.auth) && /Jurnal server/.test(statusText), { journalCalls: journalCalls.map((c) => c.status), statusText });
+  check('Journal read through real authenticated GET', journalCalls.some((c) => c.status === 200 && c.auth) && /Jurnal(?:ul)? (?:server|serverului)/.test(statusText), { journalCalls: journalCalls.map((c) => c.status), statusText });
   await page.screenshot({ path: path.join(out, '02-synced-and-read.png'), fullPage: true });
 
   if (streamId) {

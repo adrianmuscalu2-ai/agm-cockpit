@@ -125,42 +125,66 @@ export class OperationalAgentDutyRunner {
       };
       const outputHash = hash(output);
       const outputRef = `sha256:${outputHash}`;
-      const receipt = await this.prisma.authorityAuditJournal.create({
-        data: {
-          companyId: ctx.companyId,
-          eventId: randomUUID(),
-          eventType: outcome.passed ? 'AGENT_OPERATIONAL_DUTY_COMPLETED' : 'AGENT_OPERATIONAL_DUTY_FAILED',
-          scopeId: seed.scope,
-          mandateId: mandate.id,
-          actorType: 'AGENT',
-          actorId: seed.canonicalId,
-          outcome: outcome.passed ? 'PASS' : 'FAIL',
-          reasonCode: outcome.reason ?? undefined,
-          payloadHash: outputHash,
-          safeMetadata: json({ ...output, outputRef }),
-          correlationId: ctx.correlationId,
-          occurredAt: executedAt,
-        },
-      });
-      const evidenceRef = `AuthorityAuditJournal:${receipt.eventId}`;
-      const execution = await this.prisma.agentRuntimeEvent.create({
-        data: {
-          companyId: ctx.companyId,
-          eventId: randomUUID(),
-          mandateId: mandate.id,
-          agentId: seed.canonicalId,
-          dossierId: `operational-duty-${runId}-${seed.canonicalId}`,
-          lifecycle: outcome.passed ? 'COMPLETED' : 'FAILED',
-          sequence: 1,
-          occurredAt: new Date(executedAt.getTime() + 1),
-          evidenceRef,
-          outputRef,
-          evidenceHash: outputHash,
-          detail: JSON.stringify({ contract: DUTY_CONTRACT, operation: outcome.operation, result: outcome.result, receipt: evidenceRef }),
-        },
-      });
-      results.push({ ...outcome, agentId: seed.canonicalId, mandateId: mandate.id, executedAt: execution.occurredAt.toISOString(), executionEventId: execution.eventId, evidenceRef, outputRef });
-      try { await measurement?.emit(outcome.passed ? 'COMPLETED' : 'FAILED', { evidenceRef, evidenceHash: outputHash }); }
+      const receiptEventId = deterministicUuid(`${ctx.companyId}:${runId}:${seed.canonicalId}:duty-receipt`);
+      const runtimeEventId = deterministicUuid(`${ctx.companyId}:${runId}:${seed.canonicalId}:duty-runtime`);
+      const persistDuty = async (tx: {
+        agentRuntimeEvent: { findUnique?: (args: unknown) => Promise<{ eventId: string; evidenceRef: string; outputRef: string | null; occurredAt: Date } | null>; create: (args: unknown) => Promise<{ eventId: string; evidenceRef: string; outputRef: string | null; occurredAt: Date }> };
+        authorityAuditJournal: { findUnique?: (args: unknown) => Promise<{ eventId: string } | null>; create: (args: unknown) => Promise<{ eventId: string }> };
+      }) => {
+        const existing = tx.agentRuntimeEvent.findUnique
+          ? await tx.agentRuntimeEvent.findUnique({
+              where: { companyId_eventId: { companyId: ctx.companyId, eventId: runtimeEventId } },
+            })
+          : null;
+        if (existing) return existing;
+
+        const existingReceipt = tx.authorityAuditJournal.findUnique
+          ? await tx.authorityAuditJournal.findUnique({
+              where: { companyId_eventId: { companyId: ctx.companyId, eventId: receiptEventId } },
+            })
+          : null;
+        const receipt = existingReceipt ?? await tx.authorityAuditJournal.create({
+          data: {
+            companyId: ctx.companyId,
+            eventId: receiptEventId,
+            eventType: outcome.passed ? 'AGENT_OPERATIONAL_DUTY_COMPLETED' : 'AGENT_OPERATIONAL_DUTY_FAILED',
+            scopeId: seed.scope,
+            mandateId: mandate.id,
+            actorType: 'AGENT',
+            actorId: seed.canonicalId,
+            outcome: outcome.passed ? 'PASS' : 'FAIL',
+            reasonCode: outcome.reason ?? undefined,
+            payloadHash: outputHash,
+            safeMetadata: json({ ...output, outputRef }),
+            correlationId: ctx.correlationId,
+            occurredAt: executedAt,
+          },
+        });
+        const evidenceRef = `AuthorityAuditJournal:${receipt.eventId}`;
+        return tx.agentRuntimeEvent.create({
+          data: {
+            companyId: ctx.companyId,
+            eventId: runtimeEventId,
+            mandateId: mandate.id,
+            agentId: seed.canonicalId,
+            dossierId: `operational-duty-${runId}-${seed.canonicalId}`,
+            lifecycle: outcome.passed ? 'COMPLETED' : 'FAILED',
+            sequence: 1,
+            occurredAt: new Date(executedAt.getTime() + 1),
+            evidenceRef,
+            outputRef,
+            evidenceHash: outputHash,
+            detail: JSON.stringify({ contract: DUTY_CONTRACT, operation: outcome.operation, result: outcome.result, receipt: evidenceRef }),
+          },
+        });
+      };
+      const execution = typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => persistDuty(tx as never))
+        : await persistDuty(this.prisma as never);
+      const evidenceRef = execution.evidenceRef;
+      const replayOutputRef = execution.outputRef ?? `sha256:${outputHash}`;
+      results.push({ ...outcome, agentId: seed.canonicalId, mandateId: mandate.id, executedAt: execution.occurredAt.toISOString(), executionEventId: execution.eventId, evidenceRef, outputRef: replayOutputRef });
+      try { await measurement?.emit(outcome.passed ? 'COMPLETED' : 'FAILED', { evidenceRef, evidenceHash: replayOutputRef.replace('sha256:', '') }); }
       catch { /* Keep the persisted operational result. Incomplete ACPM stays incomplete. */ }
     }
     return results;

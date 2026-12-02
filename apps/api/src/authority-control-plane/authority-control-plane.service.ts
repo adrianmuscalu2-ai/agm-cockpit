@@ -889,7 +889,13 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       const validatedAt = new Date(Math.max(Date.now(), new Date(execution.executedAt).getTime() + 1));
       const safeMetadata = { contractVersion: AGENT_ACCOUNTABILITY_CONTRACT, agentId: execution.agentId, validatorId: SECONDARY_INSPECTOR_ID, validatorMandateId: validatorMandate.id, targetMandateId: execution.mandateId, executionEventId: execution.executionEventId, executionEvidenceRef: execution.evidenceRef, executionOutputRef: execution.outputRef, executionEvidenceHash: execution.outputRef.replace('sha256:', ''), validatedAt: validatedAt.toISOString(), result: 'PASS', runId };
       const outputRef = `sha256:${hash(safeMetadata)}`;
-      const receipt = await this.prisma.authorityAuditJournal.create({ data: { companyId: ctx.companyId, eventId: randomUUID(), eventType: 'AGENT_ACCOUNTABILITY_VALIDATED', scopeId: seed.scope, mandateId: validatorMandate.id, actorType: 'AGENT', actorId: SECONDARY_INSPECTOR_ID, outcome: 'PASS', payloadHash: hash(safeMetadata), safeMetadata: json({ ...safeMetadata, outputRef }), correlationId: ctx.correlationId, occurredAt: validatedAt } });
+      const eventId = deterministicUuid(`${ctx.companyId}:${execution.executionEventId}:${validatorMandate.id}:operational-duty-accountability-validation`);
+      const existing = typeof this.prisma.authorityAuditJournal.findUnique === 'function'
+        ? await this.prisma.authorityAuditJournal.findUnique({
+            where: { companyId_eventId: { companyId: ctx.companyId, eventId } },
+          })
+        : null;
+      const receipt = existing ?? await this.prisma.authorityAuditJournal.create({ data: { companyId: ctx.companyId, eventId, eventType: 'AGENT_ACCOUNTABILITY_VALIDATED', scopeId: seed.scope, mandateId: validatorMandate.id, actorType: 'AGENT', actorId: SECONDARY_INSPECTOR_ID, outcome: 'PASS', payloadHash: hash(safeMetadata), safeMetadata: json({ ...safeMetadata, outputRef }), correlationId: ctx.correlationId, occurredAt: validatedAt } });
       validations.push({ agentId: execution.agentId, validatorId: SECONDARY_INSPECTOR_ID, executionEventId: execution.executionEventId, validationEventId: receipt.eventId, outputRef });
     }
     return validations;

@@ -59,15 +59,32 @@ function runtimeHarness(states: ReadonlyMap<string, V1State>) {
   const authorityAuditJournalCreate = jest.fn(async ({ data }) => ({ ...data }));
   const agentRuntimeEventCreate = jest.fn(async ({ data }) => ({ ...data }));
   const legacyHeartbeatFind = jest.fn();
-  const prisma = {
+  const journalRows = new Map<string, Record<string, unknown>>();
+  const runtimeRows = new Map<string, Record<string, unknown>>();
+  const prisma: Record<string, unknown> = {
     operationalLinguistBaseline: { findUnique: jest.fn(async () => ({ id: 'baseline-v1', status: 'ACTIVE' })) },
     operationalLinguistState: {
       findUnique: jest.fn(async ({ where }) => states.get(where.companyId_componentId.componentId) ?? null),
     },
     operationalLinguistReceipt: { findUnique: jest.fn(async ({ where }) => ({ id: `receipt-${where.evidenceId}`, outcome: 'ACCEPTED', reasonCode: 'CANONICAL_EVIDENCE_PERSISTED' })) },
     componentHeartbeat: { findUnique: legacyHeartbeatFind, update: jest.fn() },
-    authorityAuditJournal: { create: authorityAuditJournalCreate },
-    agentRuntimeEvent: { create: agentRuntimeEventCreate },
+    authorityAuditJournal: {
+      findUnique: jest.fn(async ({ where }) => journalRows.get(`${where.companyId_eventId.companyId}:${where.companyId_eventId.eventId}`) ?? null),
+      create: jest.fn(async (input) => {
+        const row = await authorityAuditJournalCreate(input);
+        journalRows.set(`${row.companyId}:${row.eventId}`, row);
+        return row;
+      }),
+    },
+    agentRuntimeEvent: {
+      findUnique: jest.fn(async ({ where }) => runtimeRows.get(`${where.companyId_eventId.companyId}:${where.companyId_eventId.eventId}`) ?? null),
+      create: jest.fn(async (input) => {
+        const row = await agentRuntimeEventCreate(input);
+        runtimeRows.set(`${row.companyId}:${row.eventId}`, row);
+        return row;
+      }),
+    },
+    $transaction: jest.fn(async (operation: (tx: unknown) => Promise<unknown>) => operation(prisma)),
   };
   const runner = new OperationalAgentDutyRunner(prisma as never, {} as never, {} as never);
   const service = new AuthorityControlPlaneService(prisma as never, {} as never, {} as never, runner);
@@ -146,6 +163,20 @@ describe('canonical linguistic Web to API contract', () => {
     )).toBe(true);
     expect(harness.agentRuntimeEventCreate.mock.calls.every(([input]) => input.data.lifecycle === 'COMPLETED')).toBe(true);
     expect(harness.legacyHeartbeatFind).not.toHaveBeenCalled();
+  });
+
+  it('returns the same persisted duty event for repeated execution of the same run and agent', async () => {
+    const states = new Map(targets.map(({ agentId, language }) => [agentId, v1State(language)]));
+    const harness = runtimeHarness(states);
+    const mandates = targets.map(({ agentId }) => ({ id: `mandate-${agentId}`, agentId }));
+
+    const first = await harness.runner.execute(ctx, mandates, 'integration-idempotent-run', new Set(['premium-linguist-it']));
+    const replay = await harness.runner.execute(ctx, mandates, 'integration-idempotent-run', new Set(['premium-linguist-it']));
+
+    expect(first).toHaveLength(1);
+    expect(replay).toHaveLength(1);
+    expect(replay[0].executionEventId).toBe(first[0].executionEventId);
+    expect(harness.agentRuntimeEventCreate).toHaveBeenCalledTimes(1);
   });
 
   it('rejects intentionally corrupted persisted V1 state and omits independent validation', async () => {

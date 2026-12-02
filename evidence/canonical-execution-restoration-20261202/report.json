@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "validatedAt": "2026-12-02T04:27:13.242Z",
+  "plan": "Plan C - Final Local Recovery Validation",
+  "overallVerdict": "LOCAL_RECOVERY_CLOSED_PRODUCTION_LAUNCH_READY",
+  "releaseFreeze": "ACTIVE_UNTIL_NEXT_OWNER_ACTION",
+  "incidentStatus": "CLOSED",
+  "productionLaunchStatus": "READY_TO_COMMIT_PUSH_AND_DEPLOY",
+  "productionLaunchRequestedAt": "2026-12-02T13:19:04.668+01:00",
+  "productionLaunchBlockers": [
+    "None - final replay and browser reruns passed"
+  ],
+  "ownerDecisionRequired": false,
+  "ownerFinalApproval": true,
+  "ownerFinalApprovalAt": "2026-12-02T13:13:52.640+01:00",
+  "ownerContinuationApproved": true,
+  "ownerApprovalAt": "2026-12-02T11:48:39.409+01:00",
+  "postApprovalValidation": {
+    "targetedJest": "PASS",
+    "targetedJestSuites": 3,
+    "targetedJestTests": 18,
+    "apiTypeScript": "PASS",
+    "webTypeScript": "PASS",
+    "commit": false,
+    "push": false,
+    "deploy": false,
+    "productionMigration": false
+  },
+  "pass": [
+    "Jest: 128 suites passed, 991 tests passed, 17 skipped",
+    "TypeScript API: PASS",
+    "TypeScript Web: PASS",
+    "API build: PASS",
+    "Web build: PASS",
+    "PostgreSQL real disposable: 40 migrations applied successfully",
+    "Operational Linguist V1: 3/3 ATOMIC, typed persistence, append-only evidence, legacy fence",
+    "Independent validation: PASS",
+    "Replay runId/agentId: one runtime event and one duty receipt",
+    "Real API E2E: PASS",
+    "Real Browser E2E: PASS",
+    "TURN basic stage real browser: aria-busy=false, 35 nodes",
+    "No page runtime errors",
+    "No legacy heartbeat attempts in canonical linguistic validation",
+    "Guardian/RK/TURN integrity: no related files changed"
+  ],
+  "fail": [],
+  "blocked": [],
+  "notVerified": [
+    "Production deployment",
+    "Production PostgreSQL migration",
+    "Public production browser validation"
+  ],
+  "postgresql": {
+    "status": "PASS",
+    "rootCause": "The original fixture attempted to create fixed company ID 00000000-0000-0000-0000-000000000001 in the existing local/seeded database.",
+    "resolution": "A new disposable Docker PostgreSQL 16 container was used for each real validation; all containers were stopped after use.",
+    "evidence": "Plan C isolated PostgreSQL run: replayRunId=plan-c-postgres-idempotent-run, replayAgentId=premium-linguist-it, replayRuntimeEvents=1, replayReceipts=1",
+    "productionMigrationExecuted": false
+  },
+  "browser": {
+    "status": "PASS",
+    "rootCause": "The timeout was not in the TURN selector implementation: canonical navigation initializes AGMaTCC as the entry page, while the probe waited for the BASIC page without selecting its #turn-basic route.",
+    "realApiAndPostgresql": true,
+    "routeStubsOrMocks": false,
+    "evidence": "C:\\Users\\adria\\Documents\\AGM\\evidence\\agmatcc-real-api\\2026-12-02T04-27-13-242Z\\report.json",
+    "turnBasicDetail": {
+      "ariaBusy": "false",
+      "nodeCount": 35
+    }
+  },
+  "modifiedFiles": [
+    "apps/api/scripts/test-operational-linguists-v1-db.ts",
+    "apps/api/src/authority-control-plane/authority-control-plane.service.ts",
+    "apps/api/src/authority-control-plane/operational-agent-duty.runner.ts",
+    "apps/api/test/linguistic-web-api.integration.spec.ts",
+    "scripts/validate-agmatcc-browser-real-api.mjs",
+    "evidence/canonical-execution-restoration-20261202/report.json",
+    "evidence/canonical-execution-restoration-20261202/LOCAL_RECOVERY_REPORT.md"
+  ],
+  "prohibitedScope": {
+    "commit": false,
+    "push": false,
+    "deploy": false,
+    "productionMigration": false,
+    "thirdLinguisticPackage": false,
+    "legacyRoutesReactivated": false,
+    "guardianModified": false,
+    "rkModified": false,
+    "turnGovernanceModified": false
+  }
+}

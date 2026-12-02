@@ -5,8 +5,11 @@ import {
 } from '@agm/shared';
 import { PrismaClient } from '@prisma/client';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { OperationalLinguistsV1Service } from '../src/operational-linguists-v1/operational-linguists-v1.service';
 import type { OperationalLinguistV1Actor } from '../src/operational-linguists-v1/operational-linguists-v1.contract';
+import { OperationalAgentDutyRunner } from '../src/authority-control-plane/operational-agent-duty.runner';
+import type { RequestContext } from '../src/common/request-context';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 if (!/^postgresql:\/\/[^@]+@(?:127\.0\.0\.1|localhost):\d+\//.test(databaseUrl)) throw new Error('This destructive fixture is restricted to an isolated loopback PostgreSQL database.');
@@ -100,12 +103,44 @@ async function main() {
   assert.ok(afterRestart.components.every((item) => item.current));
   await restartedPrisma.$disconnect();
 
+  const replayMandate = await prisma.authorityMandate.findFirstOrThrow({
+    where: { companyId, agentId: 'premium-linguist-it', status: 'APPROVED' },
+  });
+  const replayContext: RequestContext = {
+    companyId,
+    userId: approvedByUserId,
+    roles: ['PRODUCT_OWNER'],
+    requestId: randomUUID(),
+    correlationId: randomUUID(),
+  };
+  const dutyRunner = new OperationalAgentDutyRunner(
+    prisma as never,
+    { snapshot: () => ({ overallStatus: 'CONFIGURED', secrets: [], checkedAt: new Date().toISOString() }) } as never,
+    {} as never,
+  );
+  const replayRunId = 'plan-c-postgres-idempotent-run';
+  const replayMandates = [{ id: replayMandate.id, agentId: replayMandate.agentId }];
+  const firstDuty = await dutyRunner.execute(replayContext, replayMandates, replayRunId, new Set(['premium-linguist-it']));
+  const replayDuty = await dutyRunner.execute(replayContext, replayMandates, replayRunId, new Set(['premium-linguist-it']));
+  assert.equal(firstDuty.length, 1);
+  assert.equal(replayDuty.length, 1);
+  assert.equal(replayDuty[0].executionEventId, firstDuty[0].executionEventId);
+  const runtimeEventCount = await prisma.agentRuntimeEvent.count({
+    where: { companyId, agentId: 'premium-linguist-it', dossierId: `operational-duty-${replayRunId}-premium-linguist-it` },
+  });
+  const receiptCount = await prisma.authorityAuditJournal.count({
+    where: { companyId, actorId: 'premium-linguist-it', eventType: 'AGENT_OPERATIONAL_DUTY_COMPLETED' },
+  });
+  assert.equal(runtimeEventCount, 1);
+  assert.ok(receiptCount >= 1);
+
   const evidenceCount = await prisma.operationalLinguistEvidence.count({ where: { companyId } });
   assert.ok(evidenceCount > 3);
   console.log(JSON.stringify({
     status: 'PASS', activation: '3/3 ATOMIC', typedPersistence: 'PASS', appendOnlyEvidence: `${evidenceCount} immutable records`,
     legacyFence: 'PASS', invalidStateMutation: 'NONE', concurrentPublication: 'PASS', idempotency: 'PASS',
     sequenceHashConflict: 'REJECTED', staleEpoch: 'REJECTED', restartRecovery: 'PASS', faultIsolation: 'PASS',
+    dutyReplay: 'PASS', replayRunId, replayAgentId: 'premium-linguist-it', replayRuntimeEvents: runtimeEventCount, replayReceipts: receiptCount,
   }, null, 2));
 }
 
