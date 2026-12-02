@@ -813,45 +813,6 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
         await this.revokeLease(recoveryLease.id, 'bounded recovery continuity exercise completed', ctx);
       }
     }
-    const linguisticStates = await this.prisma.operationalLinguistState.findMany({
-      where: { companyId },
-    });
-    for (const linguisticState of linguisticStates) {
-      const linguisticMandate = allMandates.find((mandate) => mandate.agentId === linguisticState.componentId);
-      if (!linguisticMandate || linguisticState.operationalState !== 'ONLINE' || linguisticState.errorCount !== 0) continue;
-      const executionRecord = `OperationalLinguistState:${linguisticState.id};OperationalLinguistEvidence:${linguisticState.currentEvidenceId}`;
-      const validationOutput = {
-        contract: 'operational-linguist-independent-validation.v1',
-        agentId: linguisticState.componentId,
-        targetMandateId: linguisticMandate.id,
-        validatorId: SECONDARY_INSPECTOR_ID,
-        validatorMandateId: secondaryMandate.id,
-        executionEvidenceRef: executionRecord,
-        executionOutputRef: executionRecord,
-        result: 'PASS',
-        observedAt: new Date().toISOString(),
-      };
-      const validationHash = hash(validationOutput);
-      await this.prisma.authorityAuditJournal.create({
-        data: {
-          companyId,
-          eventId: randomUUID(),
-          eventType: 'AGENT_ACCOUNTABILITY_VALIDATED',
-          scopeId: linguisticMandate.scopeId,
-          mandateId: secondaryMandate.id,
-          actorType: 'AGENT',
-          actorId: SECONDARY_INSPECTOR_ID,
-          outcome: 'PASS',
-          payloadHash: validationHash,
-          safeMetadata: json({
-            ...validationOutput,
-            outputRef: `sha256:${validationHash}`,
-            executionEventId: executionRecord,
-          }),
-          correlationId: ctx.correlationId,
-        },
-      });
-    }
     const domainDutyResults = await this.executeDomainReadDuties(ctx, secondaryMandate.id, runId);
     const fleetDutyResults = await this.operationalDuties.execute(ctx, allMandates, runId);
     const inspection = await this.inspectOperationalCapabilities(ctx);
@@ -867,6 +828,37 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       const outputRef = `sha256:${hash(safeMetadata)}`;
       const receipt = await this.prisma.authorityAuditJournal.create({ data: { companyId, eventId: randomUUID(), eventType: 'AGENT_ACCOUNTABILITY_VALIDATED', scopeId: target.scopeId, mandateId: target.validatorMandateId, actorType: 'AGENT', actorId: target.validatorId, outcome: 'PASS', payloadHash: hash(safeMetadata), safeMetadata: json({ ...safeMetadata, outputRef }), correlationId: ctx.correlationId, occurredAt: validatedAt } });
       inspectorValidations.push({ agentId: target.agentId, validatorId: target.validatorId, executionEventId: execution.runtimeEventId, validationEventId: receipt.eventId, outputRef });
+    }
+    const primaryInspection = inspection.evaluations.find((item) => item.agentId === PRIMARY_INSPECTOR_ID);
+    if (primaryInspection?.passed && primaryInspection.runtimeEventId && primaryInspection.evidenceRef) {
+      const incidentJournals = await this.prisma.authorityAuditJournal.findMany({
+        where: {
+          companyId,
+          eventType: { in: ['OPERATIONAL_INCIDENT_OPENED', 'OPERATIONAL_INCIDENT_RESOLVED'] },
+        },
+        orderBy: { occurredAt: 'desc' },
+        take: 200,
+      });
+      await this.reconcileOperationalIncidents(
+        ctx,
+        [{
+          canonicalId: PRIMARY_INSPECTOR_ID,
+          scopeId: 'premium.release',
+          qualification: qualifyOperationalIncident({
+            canonicalId: PRIMARY_INSPECTOR_ID,
+            status: 'PASS',
+            runtimeMode: 'EVENT_DRIVEN',
+            runtimePresence: 'PRESENT',
+            workloadState: 'VALIDATED',
+            dependencyState: 'PASS',
+            dependencyFailures: [],
+            reason: null,
+            evidenceReference: `AgentRuntimeEvent:${primaryInspection.runtimeEventId}`,
+            evaluatedAt: inspection.evaluatedAt,
+          }),
+        }],
+        incidentJournals,
+      );
     }
     await this.dashboard(ctx);
     const fleetValidations = await this.validateOperationalDutyResults(ctx, fleetDutyResults, secondaryMandate, runId);

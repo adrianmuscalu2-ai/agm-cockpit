@@ -6,6 +6,7 @@ import {
 } from '@agm/shared';
 import { createHash } from 'node:crypto';
 import { AuthorityControlPlaneService } from '../src/authority-control-plane/authority-control-plane.service';
+import { evaluateAgentAccountability } from '../src/authority-control-plane/agent-runtime-accountability.engine';
 import {
   OperationalAgentDutyRunner,
   type OperationalAgentDutyResult,
@@ -80,6 +81,26 @@ function runtimeHarness(states: ReadonlyMap<string, V1State>) {
 }
 
 describe('canonical linguistic Web to API contract', () => {
+  it('reproduces the broken link where typed state and receipt alone do not create accountable execution', () => {
+    const evaluation = evaluateAgentAccountability({
+      capabilityDeclared: true,
+      runtimeAbsent: false,
+      mandateId: 'mandate-premium-linguist-it',
+      execution: null,
+      validation: null,
+      freshnessWindowMs: 24 * 60 * 60 * 1000,
+      now: new Date(),
+    });
+
+    expect(evaluation).toMatchObject({
+      executable: 'NO',
+      mandate: 'PROVEN',
+      validation: 'NOT PROVEN',
+      freshness: 'NO TELEMETRY',
+      status: 'UNKNOWN / NO TELEMETRY',
+    });
+  });
+
   it('derives one versioned contract digest and completes all real Web payload duties with independent PASS receipts', async () => {
     const expectedDigest = `sha256:${createHash('sha256').update(LINGUISTIC_RESOURCE_CONTRACT_CANONICAL).digest('hex')}`;
     expect(LINGUISTIC_RESOURCE_CONTRACT_DIGEST).toBe(expectedDigest);
@@ -113,6 +134,16 @@ describe('canonical linguistic Web to API contract', () => {
     expect(dutyReceipts).toHaveLength(targets.length);
     expect(validationReceipts).toHaveLength(targets.length);
     expect(validationReceipts.every((receipt) => receipt.outcome === 'PASS')).toBe(true);
+    expect(validationReceipts.every((receipt) => receipt.actorId === 'premium.architecture-inspector')).toBe(true);
+    expect(validationReceipts.every((receipt) => receipt.safeMetadata.validatorId === 'premium.architecture-inspector')).toBe(true);
+    expect(validationReceipts.every((receipt) => receipt.safeMetadata.agentId !== receipt.safeMetadata.validatorId)).toBe(true);
+    expect(validationReceipts.every((receipt) =>
+      typeof receipt.safeMetadata.executionEventId === 'string'
+      && typeof receipt.safeMetadata.executionEvidenceRef === 'string'
+      && typeof receipt.safeMetadata.executionOutputRef === 'string'
+      && typeof receipt.safeMetadata.targetMandateId === 'string'
+      && typeof receipt.safeMetadata.validatorMandateId === 'string'
+    )).toBe(true);
     expect(harness.agentRuntimeEventCreate.mock.calls.every(([input]) => input.data.lifecycle === 'COMPLETED')).toBe(true);
     expect(harness.legacyHeartbeatFind).not.toHaveBeenCalled();
   });

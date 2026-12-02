@@ -97,8 +97,8 @@ try {
       await navigate(page, '/access', '[data-access-enforcement]');
       await page.waitForFunction(() => document.querySelector('[data-access-enforcement]')?.getAttribute('data-access-state') === 'basic');
       await expectText(page, 'body', expected.access, `${language}/${viewportName}: localized access view`);
-      await page.locator('input[name=email]').fill('audit@example.test');
-      await page.locator('input[name=password]').fill('controlled-non-secret');
+      await page.locator('[data-access-login] input[name=email]').fill('audit@example.test');
+      await page.locator('[data-access-login] input[name=password]').fill('controlled-non-secret');
       await page.locator('[data-access-login]').evaluate((form) => form.requestSubmit());
       await page.waitForFunction(() => document.querySelector('[data-access-enforcement]')?.getAttribute('data-access-state') === 'premium');
       await expectText(page, '[data-access-status]', expected.accessReady, `${language}/${viewportName}: localized Premium state`);
