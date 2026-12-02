@@ -13,6 +13,16 @@ blocajele sunt remediate. Lansarea nu a început: remedierea critică
 HEAD-ul remote `7fcd6aaa` nu o conține.
 După rerunurile finale stabilizate, replay-ul PostgreSQL și browserul real
 au trecut. Remedierea este pregătită pentru commit și push autorizat.
+
+## Production CI rerun 46884144263 attempt 2
+
+- FAILED: `pnpm --filter @agm/api lint`
+- Exact cause: unused `randomUUID` import in
+  `apps/api/src/authority-control-plane/operational-agent-duty.runner.ts`
+- Remediation: removed the unused import.
+- Local lint: PASS.
+- Targeted Jest: 3 suites, 18 tests, PASS.
+- Publish and deploy were skipped after verification failed.
 Rerun-ul post-aprobare a trecut pentru 3 suite-uri Jest și 18 teste, precum și pentru
 typecheck-ul API și Web. Nu au fost executate commit, push, deploy sau migrații în
 producție.

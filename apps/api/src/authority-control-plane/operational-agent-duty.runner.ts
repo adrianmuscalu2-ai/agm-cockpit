@@ -11,7 +11,7 @@ import { inspectCredentialReadiness } from './credential-readiness';
 import { ACPM_COMPONENT_KINDS, type AcpmEvent } from '@agm/shared';
 import { DiscoveryService } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { RequestContext } from '../common/request-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecretTelemetryService } from '../secret-telemetry/secret-telemetry.service';

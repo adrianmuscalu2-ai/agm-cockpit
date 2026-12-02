@@ -6,6 +6,18 @@
   "releaseFreeze": "ACTIVE_UNTIL_NEXT_OWNER_ACTION",
   "incidentStatus": "CLOSED",
   "productionLaunchStatus": "READY_TO_COMMIT_PUSH_AND_DEPLOY",
+  "ciVerification": {
+    "attempt": 2,
+    "status": "FAIL",
+    "failedStep": "pnpm --filter @agm/api lint",
+    "rootCause": "Unused randomUUID import in operational-agent-duty.runner.ts",
+    "remediation": "Removed the unused import",
+    "localRemediation": "PASS",
+    "localLint": "PASS",
+    "targetedJest": "PASS",
+    "targetedJestSuites": 3,
+    "targetedJestTests": 18
+  },
   "productionLaunchRequestedAt": "2026-12-02T13:19:04.668+01:00",
   "productionLaunchBlockers": [
     "None - final replay and browser reruns passed"
