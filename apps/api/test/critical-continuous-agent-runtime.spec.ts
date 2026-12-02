@@ -1,7 +1,13 @@
 import { AuthorityControlPlaneService } from '../src/authority-control-plane/authority-control-plane.service';
 
 const companyId = '00000000-0000-0000-0000-000000000010';
-const criticalIds = ['agm.authority.control-plane', 'agm.guardian.secrets'];
+const criticalIds = [
+  'agm.authority.control-plane',
+  'agm.guardian.secrets',
+  'premium-linguist-it',
+  'premium-linguist-es',
+  'premium-linguist-sv',
+];
 const chiefMonitoringInspectorId = 'chief-monitoring-inspector';
 
 describe('critical continuous agent runtime', () => {
@@ -20,6 +26,9 @@ describe('critical continuous agent runtime', () => {
     const activeMandates = [
       { id: 'mandate-acp', agentId: criticalIds[0], issuedAt: new Date() },
       { id: 'mandate-secrets', agentId: criticalIds[1], issuedAt: new Date() },
+      { id: 'mandate-linguist-it', agentId: criticalIds[2], issuedAt: new Date() },
+      { id: 'mandate-linguist-es', agentId: criticalIds[3], issuedAt: new Date() },
+      { id: 'mandate-linguist-sv', agentId: criticalIds[4], issuedAt: new Date() },
       { id: 'mandate-validator', agentId: 'premium.architecture-inspector', issuedAt: new Date() },
     ];
     const prisma = {
@@ -87,7 +96,7 @@ describe('critical continuous agent runtime', () => {
       expect(call[1].map((mandate: { agentId: string }) => mandate.agentId).sort()).toEqual(criticalIds.slice().sort());
       expect([...call[3]].sort()).toEqual(criticalIds.slice().sort());
     }
-    expect(authorityAuditCreate).toHaveBeenCalledTimes(9);
+    expect(authorityAuditCreate).toHaveBeenCalledTimes(18);
     expect(authorityAuditCreate.mock.calls.every(([input]) => input.data.eventType === 'AGENT_ACCOUNTABILITY_VALIDATED'
       && input.data.actorId === 'premium.architecture-inspector'
       && input.data.mandateId === 'mandate-validator')).toBe(true);

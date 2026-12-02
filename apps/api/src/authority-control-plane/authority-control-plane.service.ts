@@ -25,7 +25,13 @@ const AUTHORITY_CONTROL_PLANE_ID = TURN_OPERATIONAL_TRUTH_CONTRACT.authorityCont
 const COMPONENT_RUNTIME_PROBE_STALE_AFTER_MS = 90_000;
 const COMPONENT_RUNTIME_PROBE_INTERVAL_MS = 60_000;
 const PRODUCT_OWNER_SYSTEM_USER_ID = '00000000-0000-0000-0000-000000000001';
-const CRITICAL_CONTINUOUS_AGENT_IDS = new Set(['agm.authority.control-plane', 'agm.guardian.secrets']);
+const CRITICAL_CONTINUOUS_AGENT_IDS = new Set([
+  'agm.authority.control-plane',
+  'agm.guardian.secrets',
+  'premium-linguist-it',
+  'premium-linguist-es',
+  'premium-linguist-sv',
+]);
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 type DomainActivity = { status: string; observedAt: Date; recordId: string; detail: string; dependencyState: string };
 const PRIMARY_INSPECTOR_ID = 'premium.release-inspector';
