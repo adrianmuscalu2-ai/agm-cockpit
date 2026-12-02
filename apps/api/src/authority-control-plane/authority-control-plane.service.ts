@@ -1298,9 +1298,27 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       const canonicalId = jsonRecord(event.safeMetadata).canonicalId;
       if (typeof canonicalId === 'string' && !latestByCanonicalId.has(canonicalId)) latestByCanonicalId.set(canonicalId, event);
     }
+    const evaluatedEvaluations = [...evaluations];
+    const evaluatedIds = new Set(evaluatedEvaluations.map((evaluation) => evaluation.canonicalId));
+    for (const [canonicalId, latest] of latestByCanonicalId) {
+      if (latest.eventType !== 'OPERATIONAL_INCIDENT_OPENED' || evaluatedIds.has(canonicalId)) continue;
+      evaluatedEvaluations.push({
+        canonicalId,
+        scopeId: latest.scopeId ?? 'premium.unknown',
+        qualification: {
+          decision: 'NOT_REQUIRED',
+          severity: 'NONE',
+          reasonCode: 'STALE_ORPHAN_INCIDENT_RESOLVED',
+          rootCauseClassification: 'FEATURE_NOT_ACTIVE',
+          rationale: 'Canonical identity is no longer in the current operational incident evaluation set; the stale open incident is reconciled to resolved.',
+          evaluatedAt: new Date(),
+          evidenceReference: `AuthorityAuditJournal:${latest.eventId}`,
+        },
+      });
+    }
     let opened = 0;
     let resolved = 0;
-    for (const evaluation of observationOnly ? [] : evaluations) {
+    for (const evaluation of observationOnly ? [] : evaluatedEvaluations) {
       const latest = latestByCanonicalId.get(evaluation.canonicalId);
       const eventType = operationalIncidentTransition(evaluation.qualification, latest?.eventType ?? null);
       if (!eventType) continue;
