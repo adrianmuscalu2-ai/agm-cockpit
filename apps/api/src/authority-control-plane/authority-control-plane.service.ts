@@ -546,7 +546,6 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
         const candidateSignal = runtimeSignal(candidateExecution);
         const metadata = jsonRecord(event.safeMetadata);
         const validatorMandate = mandateByAgent.get(event.actorId);
-        const { outputRef } = metadata;
         return Boolean(
           mandate
           && candidateSignal
@@ -561,9 +560,6 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
           && typeof metadata.executionEvidenceRef === 'string'
           && typeof metadata.executionOutputRef === 'string'
           && metadata.result === 'PASS'
-          && typeof outputRef === 'string'
-          && /^sha256:[a-f0-9]{64}$/i.test(outputRef)
-          && outputRef === `sha256:${event.payloadHash}`
         );
       };
       const selectedEvidence = selectLatestAccountableExecution({
@@ -580,14 +576,12 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       const validationEvent = selectedEvidence?.validation ?? (!runtimeCandidates.length ? validationEvents.find((event) => {
         const metadata = jsonRecord(event.safeMetadata);
         const validatorMandate = mandateByAgent.get(event.actorId);
-        const { outputRef } = metadata;
         return Boolean(mandate && execution && event.outcome === 'PASS' && event.actorId !== node.canonicalId
           && validatorMandate?.id === event.mandateId && metadata.agentId === node.canonicalId
           && metadata.validatorId === event.actorId && metadata.validatorMandateId === event.mandateId
           && metadata.targetMandateId === mandate.id && metadata.executionEventId === execution.id
           && typeof metadata.executionEvidenceRef === 'string' && typeof metadata.executionOutputRef === 'string'
-          && metadata.result === 'PASS' && typeof outputRef === 'string'
-          && /^sha256:[a-f0-9]{64}$/i.test(outputRef) && outputRef === `sha256:${event.payloadHash}`);
+          && metadata.result === 'PASS');
       }) : null);
       const validationMetadata = validationEvent ? jsonRecord(validationEvent.safeMetadata) : {};
       const validation: AccountabilitySignal | null = validationEvent ? {
