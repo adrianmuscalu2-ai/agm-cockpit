@@ -539,12 +539,16 @@ jobs:
             -H "Authorization: Bearer $provisioning_token" \
             -H 'Content-Type: application/json')
           echo "C4_FAILOVER_HTTP_STATUS=$failover_status"
-          jq -c '{
-            contractVersion:.data.contractVersion,
-            inspector:.data.inspector,
-            incidents:.data.incidents,
-            verdict:.data.verdict
-          }' /tmp/agm-c4-result.json 2>/dev/null || jq -c '{message:.message,error:.error}' /tmp/agm-c4-result.json 2>/dev/null || true
+          if jq -e '.data != null' /tmp/agm-c4-result.json >/dev/null 2>&1; then
+            jq -c '{
+              contractVersion:.data.contractVersion,
+              inspector:.data.inspector,
+              incidents:.data.incidents,
+              verdict:.data.verdict
+            }' /tmp/agm-c4-result.json
+          else
+            jq -c '{statusCode,message,error,details:.message}' /tmp/agm-c4-result.json 2>/dev/null || cat /tmp/agm-c4-result.json
+          fi
           test "$failover_status" = '200' -o "$failover_status" = '201'
           jq -e '
             .data
