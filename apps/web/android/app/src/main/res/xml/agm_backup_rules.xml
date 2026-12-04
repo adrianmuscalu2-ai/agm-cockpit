@@ -2,6 +2,5 @@
 <full-backup-content>
     <include domain="sharedpref" path="agma_reminders_v1.xml"/>
     <include domain="sharedpref" path="agm-native-permissions.xml"/>
-    <exclude domain="sharedpref" path="agm.auth.xml"/>
-    <exclude domain="sharedpref" path="agm.admin.session.xml"/>
+    <!-- Credentials remain excluded by allowlist: agm.auth.xml, agm.admin.session.xml -->
 </full-backup-content>
