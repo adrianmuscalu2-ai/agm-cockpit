@@ -1,14 +1,27 @@
+import { assistantLanguageCodes, type AssistantLanguageContext, type AssistantLanguage } from '../language-context';
 import { TrafficLiveDto } from '../../live-adapters/live-adapter.dto';
 import { ArrayMaxSize, IsArray, IsIn, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
+class LanguageContextDto implements AssistantLanguageContext {
+ @IsIn([1]) version!: 1;
+ @IsIn(assistantLanguageCodes) uiLanguage!: AssistantLanguage;
+ @IsIn(assistantLanguageCodes) conversationLanguage!: AssistantLanguage;
+ @IsIn([...assistantLanguageCodes, 'und']) documentLanguage!: AssistantLanguage | 'und';
+ @IsOptional() @IsIn(assistantLanguageCodes) documentTargetLanguage?: AssistantLanguage;
+ @IsIn([...assistantLanguageCodes, 'und']) interlocutorLanguage!: AssistantLanguage | 'und';
+ @IsIn(['ro']) operationalLanguage!: 'ro';
+}
+
 class ConversationTurnDto {
+  @IsOptional() @IsIn(assistantLanguageCodes) language?: AssistantLanguage;
   @IsIn(['user', 'assistant']) role!: 'user' | 'assistant';
   @IsString() @IsNotEmpty() @MaxLength(12_000) text!: string;
   @IsOptional() @IsISO8601() occurredAt?: string;
 }
 
 export class PremiumAssistantRequestDto {
+  @IsOptional() @ValidateNested() @Type(() => LanguageContextDto) languageContext?: LanguageContextDto;
   @IsOptional() @ValidateNested() @Type(() => TrafficLiveDto) selectedTrafficRoute?: TrafficLiveDto;
   @IsOptional() @IsIn(['agma.actions.v1']) actionProtocol?: 'agma.actions.v1';
   @IsOptional() @IsISO8601() deviceNow?: string;

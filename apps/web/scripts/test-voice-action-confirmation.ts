@@ -27,7 +27,7 @@ assert.equal(classifyVoiceConfirmation('Da.', 'ro'), 'CONFIRM');
 assert.equal(classifyVoiceConfirmation('Nu, anulează.', 'ro'), 'REJECT');
 assert.equal(classifyVoiceConfirmation('Poate mai târziu.', 'ro'), 'UNKNOWN');
 assert.match(voiceActionConfirmationPrompt(dial, 'ro'), /Am găsit Mona Vodafone/);
-assert.match(voiceActionConfirmationPrompt(dial, 'ro'), /Vrei să apelez Mona Vodafone/);
+assert.match(voiceActionConfirmationPrompt(dial, 'ro'), /Vrei să deschid dialerul pentru Mona Vodafone/);
 assert.match(voiceActionExecutionAnnouncement(dial, 'ro'), /Deschid dialerul pentru Mona Vodafone/);
 assert.match(voiceActionExecutionAnnouncement(dial, 'ro'), /nu va fi inițiat automat/);
 assert.match(voiceActionRepeatPrompt(dial, 'ro'), /Spune „Da”/);

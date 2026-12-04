@@ -5,6 +5,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { CanonicalAuthorityLoader } from '../canonical-authority/canonical-authority.loader';
 import type { CanonicalSource } from '../canonical-authority/canonical-authority.contract';
 import type { AssistantSourceReference, AssistantSourceTrace } from './premium-assistant.contract';
+import { explicitFrenchLiveLookup, liveSearchText } from './live-search-language';
 
 const LIBRARY_CACHE_TTL_MS = 15 * 60_000;
 const LIVE_CACHE_TTL_MS = 60_000;
@@ -40,7 +41,9 @@ export class PremiumAssistantKnowledgeService {
       .slice(0, MAX_EGRESS_SOURCES);
     const ranked = rankedEntries.map((item) => referenceAt(item.entry, now));
     const allCurrent = ranked.length > 0 && ranked.every((source, index) => source.freshness.status === 'CURRENT' && Boolean(relevantExcerpt(rankedEntries[index]!.entry.content, queryTerms)));
-    const alwaysLive = /(?:^|[^a-z0-9])(weather|wetter|meteo|vreme|traffic|verkehr|trafic|price|preis|pret|opening|geoffnet|deschis)/i.test(normalize(question));
+    const liveText = liveSearchText(question, language);
+    const alwaysLive = /(?:^|[^a-z0-9])(weather|wetter|meteo|vreme|traffic|verkehr|trafic|price|preis|opening|geoffnet|deschis)/i.test(liveText)
+      || /\bpret(?:ul|uri|urile|urilor)?\b/.test(liveText) || explicitFrenchLiveLookup(question, language);
     const expiredMatch = ranked.some((source) => ['STALE', 'EXPIRED', 'INVALIDATED'].includes(source.freshness.status));
     return {
       sources: ranked,

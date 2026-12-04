@@ -1,3 +1,5 @@
+import {assistantSpacesCopy} from './assistant-spaces-copy';
+import { readLanguageContext, renderLanguageControls, languagePreferencePersistence, languagePreferenceStorage } from '../i18n/language-context';
 import {renderSpaceAccess,renderAssistantSpaces} from '../premium-voice-shell/assistant-spaces';
 import { renderAndroidApps } from '../application-access/android-apps.runtime';
 import { renderTransportIntake } from '../application-access/transport-intake.runtime';
@@ -16,7 +18,7 @@ export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHt
   return renderPremiumShell({
     viewClass:'premium-assistant-view', labelledBy:'premium-assistant-title', brandHref:'/premium', brandModule:'premium', brandAriaLabel:escapeHtml(m.back),
     navigation:`<a href="/premium" data-module="premium" class="premium-back">${escapeHtml(m.back)}</a>`,
-    content:`<main data-premium-assistant data-language="${language}"><div data-agma-home>
+    content:`<main data-premium-assistant data-language="${language}"><div data-agma-home>${renderLanguageControls(language, readLanguageContext(languagePreferenceStorage(), language), languagePreferencePersistence(languagePreferenceStorage()))}
       <div class="premium-intro"><span>AGM PREMIUM</span><h1 id="premium-assistant-title">${escapeHtml(m.title)}</h1><p>${escapeHtml(m.description)}</p></div>
       <section class="premium-module premium-assistant-panel">
         <div class="premium-module-content">
@@ -25,19 +27,19 @@ export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHt
             <button type="button" data-assistant-stop hidden>${escapeHtml(m.stop)}</button>
           </div>
           <p role="status" data-assistant-status>${escapeHtml(m.textFallback)}</p>
-          <button type="button" data-assistant-open-settings hidden>⚙ Settings</button>
+          <button type="button" data-assistant-open-settings hidden>⚙ ${escapeHtml(assistantSpacesCopy(language).settings)}</button>
           <label><strong>${escapeHtml(m.transcript)}</strong><textarea data-assistant-transcript maxlength="2000" rows="5" placeholder="${escapeHtml(m.textFallback)}"></textarea></label>
           <small>${escapeHtml(m.transcriptHint)}</small>
           <div class="premium-assistant-controls">
             <button type="button" data-assistant-confirm>${escapeHtml(m.confirm)}</button>
-            <button type="button" data-assistant-retry hidden>↻ Retry</button>
+            <button type="button" data-assistant-retry hidden>↻ ${escapeHtml(assistantSpacesCopy(language).retry)}</button>
             <button type="button" data-assistant-cancel>${escapeHtml(m.cancel)}</button>
           </div>
         </div>
       </section>
       <section class="premium-module premium-device-assistant" data-device-assistant-handoff hidden>
         <div class="premium-module-content">
-          <span class="premium-device-assistant-kicker">AGM &rarr; Android Assistant</span>
+          <span class="premium-device-assistant-kicker">AGM &rarr; ${escapeHtml(assistantSpacesCopy(language).handoff)}</span>
           <h2>${escapeHtml(d.title)}</h2>
           <p>${escapeHtml(d.description)}</p>
           <p><strong>${escapeHtml(d.driverMode)}</strong></p>
@@ -77,7 +79,7 @@ export function renderPremiumAssistantView(language: BasicLanguageCode, escapeHt
       <section class="premium-module" data-assistant-history-panel hidden>
         <div class="premium-module-content"><h2>${escapeHtml(m.title)}</h2><ol data-assistant-history aria-live="polite"></ol></div>
       </section>
-      ${renderSpaceAccess()}</div>${renderAssistantSpaces({android:renderAndroidApps(language),transport:renderTransportIntake(),calendar:renderPersonalCalendar(language),plans:renderPersonalPlans(language)})}
+      ${renderSpaceAccess(language)}</div>${renderAssistantSpaces({android:renderAndroidApps(language),transport:renderTransportIntake(language),calendar:renderPersonalCalendar(language),plans:renderPersonalPlans(language)},language)}
     </main>`,
     footer:`<span>AGM Premium · ${escapeHtml(m.title)}</span>`,
   });

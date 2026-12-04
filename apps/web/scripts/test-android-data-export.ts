@@ -5,10 +5,18 @@ const activity = readFileSync('android/app/src/main/java/com/agm/cockpit/MainAct
 const source = readFileSync('src/main.ts', 'utf8');
 const bridge = readFileSync('src/native-data-export.ts', 'utf8');
 const gradle = readFileSync('android/app/build.gradle', 'utf8');
+const manifest = readFileSync('android/app/src/main/AndroidManifest.xml', 'utf8');
+const backupRules = readFileSync('android/app/src/main/res/xml/agm_backup_rules.xml', 'utf8');
+const extractionRules = readFileSync('android/app/src/main/res/xml/agm_data_extraction_rules.xml', 'utf8');
 const syntheticSizes = [126505, 500 * 1024, 1024 * 1024, 5 * 1024 * 1024];
 
 const required = [
   ['native plugin registration', activity.includes('registerPlugin(AgmDataExportPlugin.class)')],
+  ['native backup enabled', manifest.includes('android:allowBackup="true"')],
+  ['backup policy attached', manifest.includes('android:fullBackupContent="@xml/agm_backup_rules"')],
+  ['transfer policy attached', manifest.includes('android:dataExtractionRules="@xml/agm_data_extraction_rules"')],
+  ['reminder continuity included', backupRules.includes('agma_reminders_v1.xml') && extractionRules.includes('agma_reminders_v1.xml')],
+  ['credential backup excluded', backupRules.includes('agm.admin.session.xml') && backupRules.includes('agm.auth.xml') && extractionRules.includes('agm.auth.xml')],
   ['ACTION_CREATE_DOCUMENT', plugin.includes('Intent.ACTION_CREATE_DOCUMENT')],
   ['JSON MIME type', plugin.includes('setType("application/json")')],
   ['two-stage preparation', plugin.includes('prepareJson') && plugin.includes('savePreparedJson')],

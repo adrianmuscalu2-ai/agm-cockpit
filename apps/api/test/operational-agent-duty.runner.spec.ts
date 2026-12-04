@@ -3,6 +3,45 @@ import { OperationalAgentDutyRunner } from '../src/authority-control-plane/opera
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 describe('OperationalAgentDutyRunner linguistic recovery', () => {
+  it('maps routing duty to ROUTE and rejects unavailable or rate-limited route records', async () => {
+    for (const status of ['UNAVAILABLE', 'RATE_LIMITED']) {
+      const findMany = jest.fn(async () => [{
+        id: 'route-snapshot-1',
+        contractType: 'RouteResult',
+        providerId: 'tomtom',
+        validUntil: new Date('2026-12-04T00:00:00.000Z'),
+        payloadHash: 'route-hash',
+      }]);
+      const telemetrySnapshot = jest.fn(async () => [{
+        id: 'route-telemetry-1',
+        category: 'ROUTE',
+        status,
+      }]);
+      const runner = new OperationalAgentDutyRunner(
+        { liveMobilitySnapshot: { findMany } } as unknown as PrismaService,
+        {} as never,
+        { getProviders: () => [{ instance: { constructor: { name: 'LiveAdapterService' }, telemetrySnapshot } }] } as never,
+      );
+      const result = await (runner as unknown as {
+        adapterDuty(agentId: string, ctx: unknown, probeId: string): Promise<{ passed: boolean; checks: Record<string, unknown> }>;
+      }).adapterDuty(
+        'premium.adapters.routing',
+        { companyId: '11111111-1111-1111-1111-111111111111' },
+        'route-probe',
+      );
+      expect(result).toMatchObject({
+        passed: false,
+        checks: {
+          category: 'ROUTE',
+          telemetryRecords: 1,
+          snapshotRecords: 1,
+          unhealthyRecords: 1,
+          workloadState: 'OUTPUT_AVAILABLE',
+        },
+      });
+    }
+  });
+
   it('reads active V1 typed state and its server receipt without consulting legacy lastDetail', async () => {
     const counts = canonicalLinguisticResourceCounts();
     const componentHeartbeatFind = jest.fn();

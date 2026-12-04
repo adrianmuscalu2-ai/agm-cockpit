@@ -439,22 +439,27 @@ const additionalPreDepartureCopy: Record<Exclude<PreDepartureLanguage, 'ro' | 'd
 };
 
 Object.assign(additionalPreDepartureCopy.fr, {
+  resumeHint: 'La page peut être rechargée et reprise localement sans perdre l’état enregistré.',
   issueRegisterTitle: 'Registre des problèmes',
   issueRegisterEmpty: 'Aucun problème n’a été enregistré.',
 });
 Object.assign(additionalPreDepartureCopy.nl, {
+  resumeHint: 'De pagina kan opnieuw worden geladen en lokaal worden hervat zonder de opgeslagen toestand te verliezen.',
   issueRegisterTitle: 'Probleemregister',
   issueRegisterEmpty: 'Er zijn geen problemen geregistreerd.',
 });
 Object.assign(additionalPreDepartureCopy.ru, {
+  resumeHint: 'Страницу можно перезагрузить и продолжить работу локально без потери сохранённого состояния.',
   issueRegisterTitle: 'Журнал проблем',
   issueRegisterEmpty: 'Проблемы не зарегистрированы.',
 });
 Object.assign(additionalPreDepartureCopy.pl, {
+  resumeHint: 'Stronę można ponownie załadować i kontynuować pracę lokalnie bez utraty zapisanego stanu.',
   issueRegisterTitle: 'Rejestr problemów',
   issueRegisterEmpty: 'Nie zarejestrowano żadnych problemów.',
 });
 Object.assign(additionalPreDepartureCopy.tr, {
+  resumeHint: 'Sayfa, kaydedilen durum kaybolmadan yeniden yüklenebilir ve yerel olarak devam ettirilebilir.',
   issueRegisterTitle: 'Sorun kaydı',
   issueRegisterEmpty: 'Herhangi bir sorun kaydedilmedi.',
 });

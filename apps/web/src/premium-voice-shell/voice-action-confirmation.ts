@@ -1,3 +1,4 @@
+import { driverVoiceText } from '../android-action-layer/driver-voice-copy';
 import type { BasicLanguageCode } from '../language-registry';
 import type { AndroidActionResolution } from '../android-action-layer/android-action.contract';
 
@@ -39,14 +40,14 @@ export class VoiceActionConfirmationGate<T> {
 }
 
 export function classifyVoiceConfirmation(text: string, language: BasicLanguageCode): 'CONFIRM' | 'REJECT' | 'UNKNOWN' {
-  const value = normalize(text);
+  const value = normalize(language === 'tr' ? text.replace(/ı/g, 'i') : text);
   const confirmations: Record<BasicLanguageCode, RegExp> = {
     ro: /^(?:da|confirm|confirma|sigur|ok|bine|apeleaza|suna|da apeleaza|da suna)$/,
     de: /^(?:ja|bestatigen|bestatige|ok|in ordnung|anrufen)$/,
     en: /^(?:yes|confirm|confirmed|ok|okay|go ahead|call)$/,
     fr: /^(?:oui|confirmer|confirme|ok|d accord|appelle)$/,
     nl: /^(?:ja|bevestig|bevestigen|ok|bel)$/,
-    ru: /^(?:da|podtverzhdayu|podtverdit|ok)$/,
+    ru: /^(?:да|da|podtverzhdayu|podtverdit|ok)$/,
     pl: /^(?:tak|potwierdzam|potwierdz|ok|dzwon)$/,
     tr: /^(?:evet|onayliyorum|onayla|tamam|ara)$/,
     sq: /^(?:po|konfirmoj|konfirmo|ok|telefono)$/,
@@ -60,7 +61,7 @@ export function classifyVoiceConfirmation(text: string, language: BasicLanguageC
     en: /^(?:no|cancel|stop|do not call|dont call)$/,
     fr: /^(?:non|annuler|arrete|ne pas appeler)$/,
     nl: /^(?:nee|annuleer|stop|niet bellen)$/,
-    ru: /^(?:net|otmena|ostanovi)$/,
+    ru: /^(?:нет|да нет|нет да|net|otmena|ostanovi)$/,
     pl: /^(?:nie|anuluj|stop|nie dzwon)$/,
     tr: /^(?:hayir|iptal|dur|arama)$/,
     sq: /^(?:jo|anulo|ndalo|mos telefono)$/,
@@ -75,39 +76,20 @@ export function classifyVoiceConfirmation(text: string, language: BasicLanguageC
 
 export function voiceActionConfirmationPrompt(resolution: AndroidActionResolution, language: BasicLanguageCode) {
   const name = resolution.payload?.contactName?.trim();
-  if (resolution.action === 'DIAL' && name) {
-    if (language === 'ro') return `Am găsit ${name}. Vrei să apelez ${name}?`;
-    if (language === 'de') return `Ich habe ${name} gefunden. Soll ich den Anruf für ${name} öffnen?`;
-    return `I found ${name}. Do you want me to open the call for ${name}?`;
-  }
-  if (language === 'ro') return 'Acțiunea este pregătită. Spune „Da” pentru confirmare sau „Nu” pentru anulare.';
-  if (language === 'de') return 'Die Aktion ist vorbereitet. Sagen Sie „Ja“ zum Bestätigen oder „Nein“ zum Abbrechen.';
-  return 'The action is ready. Say “Yes” to confirm or “No” to cancel.';
+  return resolution.action === 'DIAL' && name ? driverVoiceText(language, 'dialPrompt', { name }) : driverVoiceText(language, 'prompt');
 }
 
-export function voiceActionRepeatPrompt(resolution: AndroidActionResolution, language: BasicLanguageCode) {
-  const name = resolution.payload?.contactName?.trim();
-  if (language === 'ro') return `Nu am înțeles confirmarea. Spune „Da” pentru ${name ? `a apela ${name}` : 'continuare'} sau „Nu” pentru anulare.`;
-  if (language === 'de') return 'Ich habe die Bestätigung nicht verstanden. Sagen Sie „Ja“ oder „Nein“.';
-  return 'I did not understand the confirmation. Say “Yes” or “No”.';
+export function voiceActionRepeatPrompt(_resolution: AndroidActionResolution, language: BasicLanguageCode) {
+  return driverVoiceText(language, 'repeat');
 }
 
 export function voiceActionExecutionAnnouncement(resolution: AndroidActionResolution, language: BasicLanguageCode) {
-  const name = resolution.payload?.contactName?.trim();
-  if (resolution.action === 'DIAL') {
-    if (language === 'ro') return `Deschid dialerul pentru ${name || 'numărul selectat'}. Apelul nu va fi inițiat automat.`;
-    if (language === 'de') return `Ich öffne den Dialer für ${name || 'die ausgewählte Nummer'}. Der Anruf wird nicht automatisch gestartet.`;
-    return `Opening the dialer for ${name || 'the selected number'}. The call will not start automatically.`;
-  }
-  if (language === 'ro') return 'Confirmarea vocală a fost acceptată. Deschid acțiunea.';
-  if (language === 'de') return 'Die Sprachbestätigung wurde akzeptiert. Ich öffne die Aktion.';
-  return 'Voice confirmation accepted. Opening the action.';
+  const name = resolution.payload?.contactName?.trim() || driverVoiceText(language, 'selectedNumber');
+  return resolution.action === 'DIAL' ? driverVoiceText(language, 'dialOpening', { name }) : driverVoiceText(language, 'opening');
 }
 
 export function voiceActionCancelledMessage(language: BasicLanguageCode) {
-  if (language === 'ro') return 'Am anulat acțiunea. Nu am deschis nicio aplicație externă.';
-  if (language === 'de') return 'Ich habe die Aktion abgebrochen. Es wurde keine externe App geöffnet.';
-  return 'I cancelled the action. No external app was opened.';
+  return driverVoiceText(language, 'cancelled');
 }
 
 function normalize(value: string) {

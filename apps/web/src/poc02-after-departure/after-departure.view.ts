@@ -1,4 +1,6 @@
 import { afterDepartureCopy, afterDepartureLanguageLabels, afterDepartureLanguages, type AfterDepartureLanguage } from './after-departure.i18n';
+import { afterDepartureAncillary } from './after-departure.ancillary-i18n';
+import { afterDepartureFactLabel } from './after-departure.operational-i18n';
 import {
   presentAssessment,
   requiredFactsForScenario,
@@ -52,6 +54,7 @@ function renderList(items: readonly string[], empty: string) {
 
 export function renderAfterDepartureView(state: AfterDepartureViewState) {
   const copy = afterDepartureCopy[state.language];
+  const ancillary = afterDepartureAncillary[state.language];
   const requiredFacts = requiredFactsForScenario(state.scenario);
   const result = state.assessment ? presentAssessment(state.assessment, state.language) : undefined;
 
@@ -65,17 +68,17 @@ export function renderAfterDepartureView(state: AfterDepartureViewState) {
         </div>
         <div class="after-departure-tools">
           <label>
-            <span class="visually-hidden">Language</span>
-            <select id="afterDepartureLanguage" aria-label="Language">
+            <span class="visually-hidden">${escapeHtml(ancillary.languageLabel)}</span>
+            <select id="afterDepartureLanguage" aria-label="${escapeHtml(ancillary.languageLabel)}">
               ${afterDepartureLanguages.map((language) => `<option value="${language}" ${state.language === language ? 'selected' : ''}>${escapeHtml(afterDepartureLanguageLabels[language])}</option>`).join('')}
             </select>
           </label>
-          <nav class="after-departure-navigation" aria-label="AGM navigation">
+          <nav class="after-departure-navigation" aria-label="${escapeHtml(ancillary.navigation)}">
             <a href="/premium" class="after-departure-back-primary">${escapeHtml(copy.backPremium)}</a>
             <a href="/">${escapeHtml(copy.backCockpit)}</a>
-            <a href="/translator?quick=ocr">Cameră OCR</a>
-            <a href="/email?quick=email">Email</a>
-            <a href="/translator?quick=microphone">Microfon</a>
+            <a href="/translator?quick=ocr">${escapeHtml(ancillary.camera)}</a>
+            <a href="/email?quick=email">${escapeHtml(ancillary.email)}</a>
+            <a href="/translator?quick=microphone">${escapeHtml(ancillary.microphone)}</a>
           </nav>
         </div>
       </header>
@@ -110,7 +113,7 @@ export function renderAfterDepartureView(state: AfterDepartureViewState) {
           <p>${escapeHtml(copy.factHint)}</p>
           ${requiredFacts.map((fact) => `
             <label class="field">
-              <span>${escapeHtml(factLabels[fact]?.[state.language] ?? factLabels[fact]?.en ?? fact)}</span>
+              <span>${escapeHtml(state.language === 'ro' ? factLabels[fact]?.ro ?? fact : afterDepartureFactLabel(state.language, fact))}</span>
               <input data-after-departure-fact="${fact}" value="${escapeHtml(String(state.facts[fact] ?? ''))}" autocomplete="off" />
             </label>
           `).join('')}
@@ -143,7 +146,7 @@ export function renderAfterDepartureView(state: AfterDepartureViewState) {
             ${['EMERGENCY', 'ASSESSED', 'AWAITING_CONFIRMATION'].includes(result.state) ? `<button type="button" data-after-departure-transition="ESCALATED">${escapeHtml(copy.escalate)}</button>` : ''}
             ${['ASSESSED', 'ESCALATED'].includes(result.state) ? `<button type="button" data-after-departure-transition="SAFE_TO_CONTINUE">${escapeHtml(copy.stabilize)}</button>` : ''}
             ${result.state !== 'CLOSED' && result.state !== 'EMERGENCY' ? `<button type="button" class="secondary" data-after-departure-transition="CLOSED">${escapeHtml(copy.close)}</button>` : ''}
-            <button type="button" class="secondary" id="shareAfterDepartureWhatsapp">WhatsApp Share</button>
+            <button type="button" class="secondary" id="shareAfterDepartureWhatsapp">${escapeHtml(ancillary.share)}</button>
           </div>
         </section>
       ` : ''}

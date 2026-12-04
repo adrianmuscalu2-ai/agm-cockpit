@@ -1,3 +1,4 @@
+import {unknownGmailSender,supplementalGmailMessage} from './gmail-language-messages';
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -160,12 +161,12 @@ export function gmailContext(messages: readonly GmailInboxMessage[]) {
 }
 
 export function composeGmailAnswer(result: GmailAssistantResult, language: string) {
-  return renderGmailAnswer(result, language, visibleMessages(result.messages));
+  return renderGmailAnswer(result, language, visibleMessages(result.messages,language));
 }
 
 export function composeGmailAnswerForUser(result: GmailAssistantResult, language: string) {
   const targetLanguage = translationLanguage(language);
-  const summaries = visibleMessages(result.messages);
+  const summaries = visibleMessages(result.messages,language);
   const sourceLanguages = summaries.map(message => detectGmailContentLanguage(`${message.subject}\n${message.summary}`, targetLanguage));
   const requiresTranslation = sourceLanguages.some(source => source !== targetLanguage);
   return {
@@ -179,9 +180,9 @@ export function composeGmailAnswerForUser(result: GmailAssistantResult, language
   };
 }
 
-function visibleMessages(messages: readonly GmailInboxMessage[]): VisibleMessage[] {
+function visibleMessages(messages: readonly GmailInboxMessage[],language:string): VisibleMessage[] {
   return messages.map((message) => ({
-    sender: displaySender(message.from),
+    sender: displaySender(message.from,language),
     subject: cleanVisibleText(message.subject, 180),
     summary: messageSummary(message.bodyText),
     when: message.occurredAt,
@@ -295,7 +296,9 @@ type VisibleMessage = { sender: string; subject: string; summary: string; when: 
 
 function localized(language: string, kind: 'noResults' | 'latest' | 'matches' | 'summary' | 'today' | 'recent', count: number, first?: VisibleMessage, rest: VisibleMessage[] = []) {
   const item = (value: VisibleMessage) => `${value.sender}: „${value.subject}”${value.summary ? ` — ${value.summary}` : ''}`;
-  const joined = [first, ...rest].filter((value): value is VisibleMessage => Boolean(value)).map(item).join(' Apoi, ');
+  const joined = [first, ...rest].filter((value): value is VisibleMessage => Boolean(value)).map(item).join('. ');
+  const supplemental=supplementalGmailMessage(language,kind,{count:String(count),sender:first?.sender??'',when:first?.when??'',subject:first?.subject??'',summary:first?.summary??'',items:joined});
+  if(supplemental!==undefined)return supplemental.replace(/\s+/g,' ').trim();
   const ro = {
     noResults: 'Nu am găsit în Gmail niciun mesaj care să corespundă cererii tale.',
     latest: first ? `Ultimul mesaj de la ${first.sender} a sosit ${first.when} și are subiectul „${first.subject}”.${first.summary ? ` Pe scurt, ${lowerFirst(first.summary)}` : ''}` : '',
@@ -342,11 +345,11 @@ function cleanVisibleText(value: string, maximum: number) {
     .slice(0, maximum);
 }
 
-function displaySender(value: string) {
+function displaySender(value: string,language:string) {
   const display = value.match(/^\s*"?([^"<]+?)"?\s*</)?.[1]?.trim();
   if (display) return cleanVisibleText(display, 100);
   const address = value.match(/<?([^<>\s]+@[^<>\s]+)>?/)?.[1];
-  return cleanVisibleText(address?.split('@')[0]?.replace(/[._-]+/g, ' ') ?? value, 100) || 'expeditor necunoscut';
+  return cleanVisibleText(address?.split('@')[0]?.replace(/[._-]+/g, ' ') ?? value, 100) || unknownGmailSender(language);
 }
 
 function localizedDate(value: string, language: string) {

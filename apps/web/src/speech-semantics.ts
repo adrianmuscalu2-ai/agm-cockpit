@@ -138,7 +138,19 @@ const unitPattern = /(^|[^\p{L}\p{N}])([−-]?\d+(?:[.,]\d+)?)\s*(km\/h|m[²2]|m
 export function normalizeSpeechText(text: string, languageOrLocale: BasicLanguageCode | string): string {
   const language = resolveLanguage(languageOrLocale);
   let spoken = text;
-  spoken = spoken.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, hour, minute) => formatTime(Number(hour), Number(minute), language));
+  spoken = spoken.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, hour, minute, offset:number) => {
+    const formatted=formatTime(Number(hour), Number(minute), language);
+    // The local clock sentence already supplies the hour noun in these locales.
+    // Bare times and other numeric/transport expressions keep their existing expansion.
+    const clockLead:Partial<Record<BasicLanguageCode,{lead:RegExp;word:string}>>={
+      ro:{lead:/^\s*Este ora\s+$/iu,word:'ora '},
+      tr:{lead:/^\s*Saat\s+$/iu,word:'saat '},
+      sq:{lead:/^\s*Ora është\s+$/iu,word:'ora '},
+      sv:{lead:/^\s*Klockan är\s+$/iu,word:'klockan '},
+    };
+    const context=clockLead[language];
+    return context?.lead.test(text.slice(0,offset))&&formatted.startsWith(context.word)?formatted.slice(context.word.length):formatted;
+  });
   spoken = spoken.replace(/\b([AB])(\d{1,4})\b/g, (_, kind: 'A'|'B', number: string) => routes[language][kind](number));
   spoken = spoken.replace(/\b(LKW|PKW|ETA|ADR)\b/g, (match) => {
     const token = match as 'LKW'|'PKW'|'ETA'|'ADR';

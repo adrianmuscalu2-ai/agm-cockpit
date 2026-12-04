@@ -95,7 +95,8 @@ const runtimeSource = readFileSync(new URL('../src/premium-voice-shell/premium-a
 const nameFirstCall = runtimeSource.indexOf('resolveProfilePersonalContactThroughAuthority({text:confirmedVoiceText');
 assert.ok(nameFirstCall > 0);
 assert.ok(nameFirstCall < runtimeSource.indexOf('resolveDriverVoiceCommand(confirmedVoiceText'));
-assert.ok(nameFirstCall < runtimeSource.indexOf('client.respond({productId'));
+const generalRequest=runtimeSource.indexOf('try{result=await client.respond');
+assert.ok(generalRequest>nameFirstCall, 'Contact resolution must precede the general conversation provider; transport intake is a separate action.');
 assert.doesNotMatch(runtimeSource, /resolvePersonalContactVoiceRequest\(confirmedVoiceText/);
 const withContactNoun = resolvePersonalContactAction(routeAndroidAction('Apelează contactul Mona Vodafone', null), monaContacts);
 const withoutContactNoun = resolvePersonalContactAction(routeAndroidAction('Apelează Mona Vodafone', null), monaContacts);

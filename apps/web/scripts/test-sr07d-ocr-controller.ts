@@ -8,6 +8,7 @@ const state: OcrControllerState = {
 };
 let persisted = 0;
 const controller = createOcrController({
+  sourceLanguage: () => 'ro',
   state, render: () => undefined, compress: async () => 'image',
   recognize: async () => ({ text: 'Text', confidence: 98, isUsable: true }),
   message: (key) => key, detectLanguage: () => 'ro', createId: () => 'id',
@@ -19,6 +20,7 @@ assert.equal(state.ocrConfidence, 98);
 assert.equal(state.isOcrProcessing, false);
 
 const uncertainController = createOcrController({
+  sourceLanguage: () => 'ro',
   state, render: () => undefined, compress: async () => 'uncertain-image',
   recognize: async () => ({ text: 'card not valld 48', confidence: 46, isUsable: false }),
   message: (key) => key, detectLanguage: () => 'en', createId: () => 'id-low',

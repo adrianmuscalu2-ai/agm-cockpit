@@ -1,3 +1,4 @@
+import { localLanguageMessage } from './local-language-messages';
 import { createHash } from 'node:crypto';
 import type {
   AgmLibrarySourceId,
@@ -163,6 +164,7 @@ export function classifySharedArchiveIntent(text: string) {
 }
 
 export function archiveNoDataText(language: string, category?: SharedArchiveCategory) {
+ if(!['ro','de','en'].includes(language))return localLanguageMessage(language,'notFound',{source:localLanguageMessage(language,'archive')});
   const label = category === 'OCR' ? 'documentele OCR arhivate' : category === 'TRANSLATION' ? 'traducerile arhivate' : category === 'CONVERSATION' ? 'conversațiile arhivate' : 'arhiva AGM';
   if (language === 'ro') return `Am verificat ${label}, dar nu am găsit informația cerută.`;
   if (language === 'de') return 'Ich habe das freigegebene AGM-Archiv geprüft, aber die angefragte Information nicht gefunden.';
@@ -171,6 +173,7 @@ export function archiveNoDataText(language: string, category?: SharedArchiveCate
 
 function composeArchiveAnswer(records: readonly ArchiveRecord[], language: string, category?: SharedArchiveCategory) {
   const snippets = records.slice(0, 12).map((record) => summarizeRecord(record)).filter(Boolean);
+  if(!['ro','de','en'].includes(language))return localLanguageMessage(language,'found',{source:localLanguageMessage(language,'archive'),text:snippets.join(' ')});
   if (language === 'ro') {
     const label = category === 'OCR' ? 'documentul OCR' : category === 'TRANSLATION' ? 'traducerea' : category === 'CONVERSATION' ? 'conversația arhivată' : 'informația arhivată';
     return `Am găsit ${label}: ${snippets.join(' ')}`;

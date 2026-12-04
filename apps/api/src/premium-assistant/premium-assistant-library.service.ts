@@ -1,3 +1,4 @@
+import { localLanguageMessage } from './local-language-messages';
 import { createHash } from 'node:crypto';
 import {
   AgmGlobalLibraryAuthority,
@@ -342,19 +343,22 @@ function extractHistorySubject(value: string) {
 function composeHistoryAnswer(selected: readonly { turn: ConversationHistoryTurn; index: number; score: number }[], language: string) {
   const newest = selected.at(-1)!;
   const snippets = selected.slice(-2).map(({ turn }) => turn.text.replace(/\s+/g, ' ').trim().slice(0, 320));
-  const when = newest.turn.occurredAt ? new Intl.DateTimeFormat(language === 'ro' ? 'ro-RO' : language === 'de' ? 'de-DE' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(new Date(newest.turn.occurredAt)) : '';
+  const when = newest.turn.occurredAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(new Date(newest.turn.occurredAt)) : '';
+  if(!['ro','de','en'].includes(language))return localLanguageMessage(language,'found',{source:localLanguageMessage(language,'history'),text:[when,snippets.join(' ')].filter(Boolean).join(': ')});
   if (language === 'ro') return `Am găsit conversația relevantă${when ? ` din ${when}` : ''}: ${snippets.join(' ')}`;
   if (language === 'de') return `Ich habe das relevante Gespräch${when ? ` vom ${when}` : ''} gefunden: ${snippets.join(' ')}`;
   return `I found the relevant conversation${when ? ` from ${when}` : ''}: ${snippets.join(' ')}`;
 }
 
 export function historyNoDataText(language: string) {
+ if(!['ro','de','en'].includes(language))return localLanguageMessage(language,'notFound',{source:localLanguageMessage(language,'history')});
   if (language === 'ro') return 'Am verificat istoricul conversației, dar nu am găsit informația cerută.';
   if (language === 'de') return 'Ich habe den Gesprächsverlauf geprüft, aber die angefragte Information nicht gefunden.';
   return 'I checked the conversation history but did not find the requested information.';
 }
 
 export function gmailNoDataText(language: string) {
+ if(!['ro','de','en'].includes(language))return localLanguageMessage(language,'notFound',{source:'Gmail'});
   if (language === 'ro') return 'Am verificat Gmail, dar nu am găsit niciun mesaj care să corespundă cererii.';
   if (language === 'de') return 'Ich habe Gmail geprüft, aber keine passende Nachricht gefunden.';
   return 'I checked Gmail but did not find a message matching the request.';

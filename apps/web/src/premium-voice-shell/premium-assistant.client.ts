@@ -1,3 +1,5 @@
+import { validLanguageSegments } from '../i18n/language-context';
+import type { LanguageContext } from '../i18n/language-context';
 import { USER_ACCESS_TOKEN_KEY } from '../premium-access/premium-access.client';
 import { validateAssistantProposal, type AssistantActionProposal } from '@agm/shared';
 import { ServerConversationCursor } from './server-conversation.cursor';
@@ -16,6 +18,7 @@ export type SavePersonalPlan = PersonalPlan['boundary'] & {
 };
 
 export type PremiumAssistantClientRequest = {
+  languageContext?: LanguageContext;
   selectedTrafficRoute?: {origin:{latitude:number;longitude:number};destination:{latitude:number;longitude:number};routeAware:boolean};
   actionProtocol?: 'agma.actions.v1';
   deviceNow?: string;
@@ -33,10 +36,12 @@ export type PremiumAssistantClientRequest = {
   tripId?: string;
   operationalCaseId?: string;
   situationId?: string;
-  history: readonly { role: 'user' | 'assistant'; text: string; occurredAt?: string }[];
+  history: readonly { role: 'user' | 'assistant'; text: string; occurredAt?: string; language?: BasicLanguageCode }[];
 };
 
 export type PremiumAssistantClientResponse = {
+  languageSegments?: {role:'explanation'|'document'|'message';language:BasicLanguageCode;text:string}[];
+  speechUnavailable?: boolean;
   conversation?: { status: 'NEW' | 'RESTORED' | 'UNAVAILABLE'; persistence: 'EPHEMERAL'; ttlSeconds: number };
   actionProposal?: AssistantActionProposal;
   contractVersion: 'premium-assistant.v1' | 'premium-assistant.v2';
@@ -185,6 +190,7 @@ export function createPremiumAssistantClient(input: {
       if (outbound.actionProtocol && value.conversation?.persistence === 'EPHEMERAL' && !value.actionContext && value.toolTrace?.tool !== 'gmail-inbox') {
         cursor.remember(outbound, value.text, input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY));
       }
+      if(value.languageSegments && (!request.languageContext||!validLanguageSegments(value.languageSegments,value.text,request.languageContext))){delete value.languageSegments;value.speechUnavailable=true;}
       return value;
     },
     async sources(traceId: string, options: { signal?: AbortSignal } = {}): Promise<AssistantSourceTrace> {

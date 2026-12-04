@@ -34,6 +34,7 @@ for (const field of ocrStateFields) {
 
 let persisted = 0;
 const controller = createOcrController({
+  sourceLanguage: () => 'ro',
   state: legacy,
   ocrState: ocr,
   render: () => undefined,

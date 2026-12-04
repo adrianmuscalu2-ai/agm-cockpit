@@ -562,6 +562,7 @@ function idsFrom(items: Array<Record<string, unknown>>, label: string) {
 }
 
 function adapterCategory(agentId: string) {
+  if (agentId === 'premium.adapters.routing') return 'ROUTE';
   return agentId.replace('premium.adapters.', '').replace('platform-feed', 'platform_feed').toUpperCase();
 }
 

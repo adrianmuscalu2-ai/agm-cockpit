@@ -5,11 +5,7 @@ import type { createPremiumAssistantClient } from './premium-assistant.client';
 
 export type CalendarEvent = { id: string; title: string; description: string; startAt: string; endAt: string; timeZone: string; revision: number };
 type Client = ReturnType<typeof createPremiumAssistantClient>;
-const copy = {
- ro: {title:'Calendarul meu', librarian:'Bibliotecar calendar: păstrează evenimentele, le regăsește și verifică suprapunerile.', hint:'Evenimente salvate în contul AGMa. Mementourile se activează separat, pe acest telefon. Nu sunt trimise invitații.', name:'Titlu', description:'Detalii / cu cine', start:'Început', end:'Sfârșit', save:'Salvează evenimentul verificat', list:'Arată agenda', fresh:'Eveniment nou / anulează editarea', edit:'Modifică', remove:'Șterge', confirmDelete:'Confirmă ștergerea', cancel:'Renunță', empty:'Niciun eveniment în intervalul ales.', saved:'Eveniment salvat în AGMa.', deleted:'Eveniment șters din AGMa.', review:'Verifică evenimentul și completează ora de sfârșit, apoi apasă Salvează. Nu este încă salvat.', failure:'Operația nu a fost confirmată. Verifică conexiunea și reîncarcă agenda înainte de a reîncerca.', conflict:'Evenimentul a fost modificat între timp. Reîncarcă agenda.', overlap:'Atenție: există evenimente care se suprapun.', truncated:'Lista este incompletă. Alege un interval mai scurt.', invalid:'Completează titlul și un interval valid; sfârșitul trebuie să fie după început.', from:'De la', to:'Până la (inclusiv)'},
- en: {title:'My calendar', librarian:'Calendar librarian: stores and retrieves events and checks overlaps.', hint:'Events are saved in your AGMa account. Reminders are enabled separately on this phone. No invitations are sent.', name:'Title', description:'Details / with whom', start:'Start', end:'End', save:'Save reviewed event', list:'Show agenda', fresh:'New event / cancel edit', edit:'Edit', remove:'Delete', confirmDelete:'Confirm deletion', cancel:'Cancel', empty:'No events in this range.', saved:'Event saved in AGMa.', deleted:'Event deleted from AGMa.', review:'Review the event and enter its end time, then press Save. It is not saved yet.', failure:'Operation not confirmed. Check the connection and reload the agenda before retrying.', conflict:'The event changed meanwhile. Reload the agenda.', overlap:'Warning: overlapping events exist.', truncated:'Incomplete list. Choose a shorter range.', invalid:'Enter a title and valid interval; end must be after start.', from:'From', to:'Through (inclusive)'},
-};
-const messages = (language: string) => language === 'ro' ? copy.ro : copy.en;
+import {personalCalendarCopy as messages} from './personal-calendar-copy';
 export function renderPersonalCalendar(language: string) {
  const m=messages(language);
  return `<style>[data-personal-calendar].premium-module{display:block;min-width:0}[data-personal-calendar] .premium-module-content{width:100%;min-width:0}[data-personal-calendar] form{display:grid;gap:12px}[data-personal-calendar] label{display:grid;gap:6px;min-width:0}[data-personal-calendar] input,[data-personal-calendar] textarea{box-sizing:border-box;width:100%;min-height:44px;font:inherit;padding:10px;border:1px solid #63758b;border-radius:8px;color:inherit;background:transparent}[data-personal-calendar] button{min-height:44px;padding:8px 12px;white-space:normal}[data-personal-calendar] ol{padding-left:22px}[data-personal-calendar] li{margin:14px 0;overflow-wrap:anywhere}[data-personal-calendar] li button{margin:4px}[data-personal-calendar] .premium-assistant-controls{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}</style><section class="premium-module" data-personal-calendar><div class="premium-module-content"><h2>${m.title}</h2><p>${m.librarian}</p><p>${m.hint}</p>
@@ -54,18 +50,18 @@ export function bindPersonalCalendar(root: HTMLElement, language: string, client
    row.append(text,edit,del);
    if(hasNativeReminders()){
     const offset=document.createElement('select'), activate=document.createElement('button'), cancel=document.createElement('button'), receipt=document.createElement('p');
-    offset.setAttribute('aria-label',language==='ro'?'Când să te anunțe':'Reminder time');offset.dataset.reminderOffset=event.id;
-    for(const minutes of [0,5,10,30])offset.add(new Option(minutes===0?(language==='ro'?'La început':'At start'):`${minutes} ${language==='ro'?'minute înainte':'minutes before'}`,String(minutes)));
+    offset.setAttribute('aria-label',m.reminderTime);offset.dataset.reminderOffset=event.id;
+    for(const minutes of [0,5,10,30])offset.add(new Option(minutes===0?(m.atStart):`${minutes} ${m.before}`,String(minutes)));
     const existing=reminders.find(r=>r.id===event.id);offset.value=String(existing?.offsetMinutes??10);
-    activate.type=cancel.type='button';activate.textContent=language==='ro'?'Activează memento':'Enable reminder';cancel.textContent=language==='ro'?'Oprește mementoul':'Cancel reminder';activate.dataset.reminderEnable=event.id;cancel.dataset.reminderCancel=event.id;
-    const label=existing?.state==='SCHEDULED'?(language==='ro'?'Memento programat pe acest telefon':'Reminder scheduled on this phone'):existing?.state==='DELIVERED'?(language==='ro'?'Notificare emisă':'Notification posted'):existing?(language==='ro'?'Memento oprit / expirat; verifică permisiunile':'Reminder blocked / expired; check permissions'):'';
+    activate.type=cancel.type='button';activate.textContent=m.enable;cancel.textContent=m.cancelReminder;activate.dataset.reminderEnable=event.id;cancel.dataset.reminderCancel=event.id;
+    const label=existing?.state==='SCHEDULED'?(m.scheduled):existing?.state==='DELIVERED'?(m.posted):existing?(m.blocked):'';
     receipt.textContent=label;receipt.dataset.reminderReceipt=event.id;cancel.hidden=!existing;
     activate.onclick=()=>void run(async()=>{try{
      const start=Date.parse(event.startAt);const fresh=await client.calendarRequest('GET',`?from=${encodeURIComponent(new Date(start-86400000).toISOString())}&to=${encodeURIComponent(new Date(start+86400000).toISOString())}`) as {events:CalendarEvent[]};
      if(!fresh.events.some(e=>e.id===event.id&&e.revision===event.revision))throw new Error('REMINDER_STALE_EVENT');
-     await scheduleLocalReminder(event,Number(offset.value),()=>!disposed);await load();status.textContent=language==='ro'?'Memento programat pe acest telefon.':'Reminder scheduled on this phone.';
-    }catch(e){status.textContent=reminderMessage(e,language==='ro');}});
-    cancel.onclick=()=>void run(async()=>{await cancelLocalReminder(event.id);await load();status.textContent=language==='ro'?'Memento oprit.':'Reminder cancelled.';});
+     await scheduleLocalReminder(event,Number(offset.value),()=>!disposed);await load();status.textContent=m.scheduled;
+    }catch(e){status.textContent=reminderMessage(e,language);}});
+    cancel.onclick=()=>void run(async()=>{await cancelLocalReminder(event.id);await load();status.textContent=m.cancelled;});
     row.append(offset,activate,cancel,receipt);
    }
    list.append(row);
@@ -82,7 +78,7 @@ export function bindPersonalCalendar(root: HTMLElement, language: string, client
   if(previousReminder)await cancelLocalReminder(previousReminder.id);
   const result=await client.calendarRequest(selected?'PATCH':'POST',selected?'/'+encodeURIComponent(selected.id):'',pending.body) as {event:CalendarEvent;warnings?:unknown[];overlaps?:unknown[]};
   if(disposed)return;if(!result.event?.id)throw new Error('INVALID_CALENDAR_RECEIPT');
-  let reminderStatus='';if(previousReminder){try{await scheduleLocalReminder(result.event,previousReminder.offsetMinutes,()=>!disposed);reminderStatus=language==='ro'?' Memento reprogramat.':' Reminder rescheduled.';}catch(e){reminderStatus=' '+reminderMessage(e,language==='ro');}}
+  let reminderStatus='';if(previousReminder){try{await scheduleLocalReminder(result.event,previousReminder.offsetMinutes,()=>!disposed);reminderStatus=' '+m.rescheduled;}catch(e){reminderStatus=' '+reminderMessage(e,language);}}
   clear();from.value=localInput(new Date(result.event.startAt)).slice(0,10);to.value=localInput(new Date(result.event.endAt)).slice(0,10);await load();status.textContent=m.saved+((result.warnings?.length||result.overlaps?.length)?' '+m.overlap:'')+reminderStatus;
  });});
  return {prepare:(proposal:AssistantActionProposal)=>{if(busy)throw new Error('CALENDAR_BUSY');if(proposal.arguments.action!=='CALENDAR'||!proposal.arguments.startIso||disposed)return false;clear();title.value=proposal.arguments.value??'';description.value=proposal.arguments.contextText??'';start.value=localInput(new Date(proposal.arguments.startIso));end.value='';status.textContent=m.review;window.dispatchEvent(new CustomEvent('agma-space-open',{detail:'calendar'}));section.scrollIntoView?.({block:'center'});return true;},dispose:()=>{disposed=true;listeners.forEach(remove=>remove());list.replaceChildren();clear();}};

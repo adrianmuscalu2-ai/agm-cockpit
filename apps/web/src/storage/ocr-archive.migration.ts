@@ -1,4 +1,5 @@
 import type { LanguageCode } from '../emailLanguage';
+import { isBasicLanguageCode } from '../language-registry';
 import type { NewOcrDocument } from '../ocr/ocr-document.contract';
 import type { OcrHistoryItem } from './ocr-history.repository';
 import type { OcrArchiveRepository } from './ocr-archive.repository';
@@ -59,6 +60,6 @@ export function dataUrlToBlob(value: string): Blob {
 }
 
 function normalizeLanguage(value: LanguageCode): LanguageCode {
-  return value === 'de' || value === 'en' ? value : 'ro';
+  return isBasicLanguageCode(value) ? value : 'ro';
 }
 

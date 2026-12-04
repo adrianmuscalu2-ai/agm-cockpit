@@ -18,7 +18,7 @@ for (const language of basicLanguageCodes) {
   assert.ok(Object.values(deviceAssistantCopy[language]).every((value) => value.trim()));
   const html = renderPremiumAssistantView(language, (value) => value);
   assert.match(html, /data-device-assistant-handoff/);
-  assert.match(html, /DEVICE ASSISTANT \/ ANDROID HANDOFF/);
+  assert.ok(html.includes(`<h2>${deviceAssistantCopy[language].title}</h2>`), `${language}: localized handoff title must reach view`);
   for (const action of ['NAVIGATION', 'DIAL', 'OPEN_APP', 'REMINDER', 'ALARM']) assert.ok(html.includes(`value="${action}"`));
 }
 

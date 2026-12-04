@@ -39,6 +39,7 @@ export type GlobalCameraOcrFailure =
   | 'ocr-unavailable'
   | 'unsupported-file'
   | 'no-text'
+  | 'source-language-required'
   | 'processing-failed';
 
 export type GlobalCameraOcrSession = {
@@ -62,6 +63,7 @@ export function createGlobalCameraOcrService(dependencies: {
   changed(): void;
 }) {
   let session: GlobalCameraOcrSession = emptySession();
+  let generation = 0;
 
   const notify = () => dependencies.changed();
   const setFailure = (failure: GlobalCameraOcrFailure) => {
@@ -74,31 +76,38 @@ export function createGlobalCameraOcrService(dependencies: {
       return session;
     },
     open(origin: GlobalCameraOcrOrigin): void {
+      generation += 1;
       session = session.origin === origin
-        ? { ...session, open: true, failure: null }
+        ? { ...session, open: true, processing: false, failure: null }
         : { ...emptySession(), open: true, origin };
       notify();
     },
     close(): void {
+      generation += 1;
       session = { ...session, open: false, processing: false };
       notify();
     },
     clear(): void {
+      generation += 1;
       const origin = session.origin;
       session = { ...emptySession(), open: session.open, origin };
       notify();
     },
     fail: setFailure,
     edit(text: string): void {
-      session = { ...session, text, failure: null };
+      generation += 1;
+      session = { ...session, text, processing: false, failure: null };
       if (session.origin && text.trim()) dependencies.applyResult(session.origin, text);
     },
     async process(file: File): Promise<void> {
       const origin = session.origin;
       if (!origin) return;
+      const request = ++generation;
       session = { ...session, processing: true, failure: null };
       notify();
       const outcome = await dependencies.process(file);
+      if (request !== generation) return;
+      if (outcome.status === 'cancelled') { session = { ...session, processing: false }; notify(); return; }
       if (outcome.status === 'completed' || outcome.status === 'low-quality') {
         session = {
           ...session,

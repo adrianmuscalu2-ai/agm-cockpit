@@ -1,3 +1,4 @@
+import {assistantActionReviewMessage} from './assistant-action-review-copy';
 export const ASSISTANT_ACTION_PROTOCOL = 'agma.actions.v1' as const;
 export const assistantActionKinds = ['NAVIGATION', 'CALENDAR', 'ALARM', 'DIAL', 'EMAIL_DRAFT', 'SHARE', 'ASSISTANT'] as const;
 export type AssistantActionArguments = {
@@ -59,13 +60,9 @@ export function validateAssistantProposal(value: unknown, now = Date.now()): Ass
 }
 
 export function assistantActionReview(args: AssistantActionArguments, language: string): string {
-  const ro = language === 'ro';
-  const labels = ro
-    ? { NAVIGATION: 'Deschid navigația către', CALENDAR: 'Pregătesc în calendar', ALARM: 'Pregătesc alarma', DIAL: 'Caut în contactele telefonului', EMAIL_DRAFT: 'Pregătesc un e-mail către', SHARE: 'Deschid partajarea pentru', ASSISTANT: 'Transfer către asistentul telefonului' }
-    : { NAVIGATION: 'Open navigation to', CALENDAR: 'Prepare calendar event', ALARM: 'Prepare alarm', DIAL: 'Look up phone contact', EMAIL_DRAFT: 'Prepare email to', SHARE: 'Open sharing for', ASSISTANT: 'Hand off to the phone assistant' };
   const details = [args.value, args.contactName, args.subject, args.contextText,
     args.startIso ? args.startIso.replace('T', ' ').replace(/:00(?=Z|[+-])/, '') : null,
     args.hour !== null ? `${String(args.hour).padStart(2, '0')}:${String(args.minute).padStart(2, '0')}` : null,
   ].filter(Boolean).join('\n');
-  return `${labels[args.action]}:\n${details}\n${ro ? 'Este o propunere; nimic nu a fost executat. Confirmi sau vrei să modificăm detaliile?' : 'This is a proposal; nothing has been executed. Confirm, or tell me what to change.'}`;
+  return `${assistantActionReviewMessage(language,args.action)}:\n${details}\n${assistantActionReviewMessage(language,'proposal')}`;
 }

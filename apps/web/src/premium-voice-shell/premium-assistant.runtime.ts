@@ -1,3 +1,7 @@
+import { assistantActionCopy } from './assistant-action-copy';
+import { assistantLocalCopy } from './assistant-local-copy';
+import { terminologyAnswer } from './terminology-answer';
+import { readLanguageContext, saveLanguageContext, CaptureLanguageLease, validLanguageSegments, restoreSpeechMetadata, languagePreferenceStorage, type LanguageSegment, type LanguageContext } from '../i18n/language-context';
 import {driverRouteForQuestion} from './driver-live';
 import {bindAssistantSpaces} from './assistant-spaces';
 import { resolveInstalledApplicationCommand } from '../application-access/installed-application.command';
@@ -29,7 +33,6 @@ import { executeAndroidAction } from '../android-action-layer/android-action.exe
 import type { ActiveDriverContext, AndroidActionResolution, GmailActionContext } from '../android-action-layer/android-action.contract';
 import { evaluatePermissionRequest } from '../android-action-layer/permission-guardian.client';
 import { routeRetrievedAndroidAction } from '../android-action-layer/android-action.router';
-import { detectMessageLanguage } from '../emailLanguage';
 import { personalContactVoiceMessage } from '../contact-manager/personal-contact-voice.i18n';
 import { resolveProfilePersonalContactThroughAuthority } from '../library-control-plane/profile-personal-contacts.resolver';
 import { requestedContactEmailLabel } from '../contact-manager/contact-email';
@@ -53,7 +56,7 @@ import {
 
 type Recognition = { lang:string;interimResults:boolean;continuous:boolean;onresult:((event:{results?:ArrayLike<ArrayLike<{transcript?:string}>>})=>void)|null;onerror:((event:unknown)=>void)|null;onend:(()=>void)|null;onspeechstart?:(()=>void)|null;onspeechend?:(()=>void)|null;start():void;stop():void;abort?():void };
 type RecognitionConstructor = new()=>Recognition;
-type HistoryTurn={role:'user'|'assistant';text:string;occurredAt?:string};
+type HistoryTurn={role:'user'|'assistant';text:string;occurredAt?:string;language?:import('../language-registry').BasicLanguageCode;segments?:LanguageSegment[];speechUnavailable?:boolean;languageContext?:LanguageContext};
 const HISTORY_KEY='agm.premium.assistant.history.v2';
 const TELEMETRY_KEY='agm.premium.voice.telemetry.v1';
 type RuntimeAudioStopReceipt={stoppedTurnId?:string;stoppedAtMs:number;queueFlushed:boolean;native?:NativeAudioStopReceipt};
@@ -66,6 +69,9 @@ function enqueueVoiceCancellation<T>(work:()=>Promise<T>):Promise<T>{
 }
 
 const stateText:Record<string,Record<'OFF'|'LISTENING'|'SPEECH_DETECTED'|'PROCESSING'|'SPEAKING',string>>={
+ it:{OFF:'Ascolto disattivato',LISTENING:'Ascolto',SPEECH_DETECTED:'Ti sento',PROCESSING:'Elaborazione',SPEAKING:'Parlo'},
+ es:{OFF:'Escucha desactivada',LISTENING:'Escuchando',SPEECH_DETECTED:'Te escucho',PROCESSING:'Procesando',SPEAKING:'Hablando'},
+ sv:{OFF:'Lyssning av',LISTENING:'Lyssnar',SPEECH_DETECTED:'Jag hör dig',PROCESSING:'Bearbetar',SPEAKING:'Talar'},
  ro:{OFF:'Ascultare oprită',LISTENING:'Ascult',SPEECH_DETECTED:'Te aud',PROCESSING:'Procesez',SPEAKING:'Vorbesc'},
  de:{OFF:'Zuhören aus',LISTENING:'Ich höre zu',SPEECH_DETECTED:'Ich höre Sie',PROCESSING:'Verarbeitung',SPEAKING:'Ich spreche'},
  en:{OFF:'Listening off',LISTENING:'Listening',SPEECH_DETECTED:'I hear you',PROCESSING:'Processing',SPEAKING:'Speaking'},
@@ -81,8 +87,15 @@ export function bindPremiumAssistantRuntime(){
  disposeActivePremiumAssistantRuntime?.();disposeActivePremiumAssistantRuntime=undefined;
  const root=document.querySelector<HTMLElement>('[data-premium-assistant], [data-premium-copilot]');if(!root)return;
  const runtimeRoot=root;
- const language=isBasicLanguageCode(root.dataset.language)?root.dataset.language:'en';const m=withAgmaAssistantName(premiumAssistantUiMessages[language]);
+ const uiLanguage=isBasicLanguageCode(root.dataset.language)?root.dataset.language:'en';
+ const languageContext=readLanguageContext(languagePreferenceStorage(),uiLanguage);const language=languageContext.conversationLanguage;const captureLease=new CaptureLanguageLease();let capturedLanguage=language;let answerLanguage=language;let answerSegments:LanguageSegment[]|undefined;let answerSpeechUnavailable=false;const m=withAgmaAssistantName(premiumAssistantUiMessages[uiLanguage]);const replyCopy=withAgmaAssistantName(premiumAssistantUiMessages[language]);
  const transcript=root.querySelector<HTMLTextAreaElement>('[data-assistant-transcript]')!;const status=root.querySelector<HTMLElement>('[data-assistant-status]')!;
+ // Session state may settle to OFF after a failed TTS attempt. Keep the
+ // actionable playback notice separate so that state rendering cannot erase it.
+ const playbackNotice=root.querySelector<HTMLElement>('[data-assistant-audio-notice]')??document.createElement('p');
+ playbackNotice.dataset.assistantAudioNotice='';playbackNotice.setAttribute('role','status');playbackNotice.hidden=true;status.insertAdjacentElement('afterend',playbackNotice);
+ function showPlaybackNotice(){playbackNotice.textContent=m.playbackError;playbackNotice.hidden=false;status.textContent=m.playbackError;}
+ function clearPlaybackNotice(){playbackNotice.textContent='';playbackNotice.hidden=true;}
  const toggle=root.querySelector<HTMLButtonElement>('[data-assistant-start]')!;const stop=root.querySelector<HTMLButtonElement>('[data-assistant-stop]')!;
  const panel=root.querySelector<HTMLElement>('[data-assistant-response-panel]')!;const response=root.querySelector<HTMLElement>('[data-assistant-response]')!;
  const latency=root.querySelector<HTMLElement>('[data-assistant-latency]');const settings=root.querySelector<HTMLButtonElement>('[data-assistant-open-settings]');
@@ -93,15 +106,15 @@ export function bindPremiumAssistantRuntime(){
  const env=(import.meta as ImportMeta&{env?:Record<string,string|boolean|undefined>}).env;const configured=typeof env?.VITE_AGM_API_BASE_URL==='string'?env.VITE_AGM_API_BASE_URL.trim():'';const apiBase=configured||(env?.DEV===true?'/api/v1':'');
  const client=createPremiumAssistantClient({apiBaseUrl:apiBase,fetch:window.fetch.bind(window),sessionStorage});const history=loadHistory();let answerText='';let activeRequest:AbortController|undefined;let requestSequence=0;let recognition:Recognition|undefined;let cancelRecognitionPromise:(()=>void)|undefined;let activeTurnId:string|undefined;let activeBrowserSpeech:{turnId:string;resolve:()=>void}|undefined;let lastAudioStopReceipt:RuntimeAudioStopReceipt|undefined;let disposed=false;const staleTurnEvents=new Set<string>();const nativeListenerHandles:Array<{remove:()=>Promise<void>}>=[];
  const session=new VoiceSessionController(renderState);renderHistory();renderState('OFF');
- const spaces=bindAssistantSpaces(root);
- const plans=bindPersonalPlans(root,language,client,()=>{const context=readOperationalContext();return {...context,moduleId:context.situationId??'premium-cockpit'};},isNativeAudioAvailable()?'ANDROID':'BROWSER');
- const androidApps=bindAndroidApps(root,language);
+ const spaces=bindAssistantSpaces(root,uiLanguage);
+ const plans=bindPersonalPlans(root,uiLanguage,client,()=>{const context=readOperationalContext();return {...context,moduleId:context.situationId??'premium-cockpit'};},isNativeAudioAvailable()?'ANDROID':'BROWSER');
+ const androidApps=bindAndroidApps(root,uiLanguage);
  const transportIntake=bindTransportIntake(root,async(request,signal)=>{
-  const result=await client.respond({productId:'agm-cockpit',moduleId:'transport-intake',language:'ro',surface:'ANDROID',...request},{signal});
+  const result=await client.respond({productId:'agm-cockpit',moduleId:'transport-intake',language,languageContext,surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',...request},{signal});
   if(result.externalEffectPerformed!==false||result.actionProposal)throw new Error('TRANSPORT_ANALYSIS_ONLY_REQUIRED');
   return result.text;
- });
- const calendar=bindPersonalCalendar(root,language,client,isNativeAudioAvailable()?'ANDROID':'BROWSER');
+ },uiLanguage);
+ const calendar=bindPersonalCalendar(root,uiLanguage,client,isNativeAudioAvailable()?'ANDROID':'BROWSER');
  let activeGmailContext:ActiveDriverContext|null=null;
  let gmailContextExpiry:number|undefined;
  function clearGmailContext(){
@@ -122,14 +135,23 @@ export function bindPremiumAssistantRuntime(){
   gmailContextExpiry=window.setTimeout(clearGmailContext,ttlMs);
   return value;
  }
- const disposeDeviceAssistantHandoff=bindDeviceAssistantHandoff(runtimeRoot,language);
- const disposeLocalWake=bindLocalWakeControls(runtimeRoot,language);
+ const disposeDeviceAssistantHandoff=bindDeviceAssistantHandoff(runtimeRoot,uiLanguage);
+ const disposeLocalWake=bindLocalWakeControls(runtimeRoot,uiLanguage);
 
- const offlineHandler=()=>{activeRequest?.abort();status.textContent=connectionText(language,false);};
- const onlineHandler=()=>{if(session.state()==='OFF'||session.state()==='STANDBY')status.textContent=connectionText(language,true);};
+ const offlineHandler=()=>{activeRequest?.abort();status.textContent=connectionText(uiLanguage,false);};
+ const onlineHandler=()=>{if(session.state()==='OFF'||session.state()==='STANDBY')status.textContent=connectionText(uiLanguage,true);};
  const handoffHandler=()=>void turnOff();
+ root.querySelectorAll<HTMLSelectElement>('[data-language-role]').forEach(control=>control.addEventListener('change',()=>{
+  const role=control.dataset.languageRole!;
+  if(role==='captureLanguage'){captureLease.select(control.value);void preemptCurrentTurn('capture-language-change');return;}
+  if(!['uiLanguage','conversationLanguage','documentLanguage','documentTargetLanguage','interlocutorLanguage'].includes(role))return;
+  const next={...languageContext,[role]:control.value||undefined} as LanguageContext;
+  saveLanguageContext(languagePreferenceStorage(),next);
+  disposeActivePremiumAssistantRuntime?.();
+  window.dispatchEvent(new Event('agm-language-context-changed'));
+ }));
  disposeActivePremiumAssistantRuntime=()=>{
-  if(disposed)return;disposed=true;clearGmailContext();androidConfirmation.clear();pendingEmailAction=undefined;session.off();requestSequence+=1;activeRequest?.abort();activeRequest=undefined;activeTurnId=undefined;
+  if(disposed)return;disposed=true;captureLease.clear();clearGmailContext();androidConfirmation.clear();pendingEmailAction=undefined;session.off();requestSequence+=1;activeRequest?.abort();activeRequest=undefined;activeTurnId=undefined;
   delete runtimeRoot.dataset.activeVoiceTurn;
   disposeDeviceAssistantHandoff();
   spaces.dispose();plans.dispose();
@@ -176,6 +198,7 @@ export function bindPremiumAssistantRuntime(){
  }
 
  async function preemptCurrentTurn(reason:string):Promise<CancellationLease>{
+  clearPlaybackNotice();
   const interruptedState=session.state();const cancelledTurnId=activeTurnId;const token=session.interrupt();const sequence=++requestSequence;const startedAt=performance.now();
   activeRequest?.abort();activeRequest=undefined;activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;
   const cancellation=await enqueueVoiceCancellation(async()=>{
@@ -189,7 +212,7 @@ export function bindPremiumAssistantRuntime(){
  function isTurnActive(){return Boolean(activeRequest||recognition||activeBrowserSpeech||activeTurnId)||['LISTENING','SPEECH_DETECTED','TRANSCRIBING','UNDERSTANDING','PREPARING','SPEAKING'].includes(session.state());}
  async function submitNewUserTurn(text:string){
   if(!text){status.textContent=m.emptyTranscript;return;}
-  const lease=await preemptCurrentTurn('new-user-input');if(!isLeaseCurrent(lease))return;session.beginCycle();session.markTranscript({manualInputMs:0});
+  capturedLanguage=language;const lease=await preemptCurrentTurn('new-user-input');if(!isLeaseCurrent(lease))return;session.beginCycle();session.markTranscript({manualInputMs:0});
   const completed=await processTranscript(text);if(!session.isGenerationCurrent(lease.token)||!completed)return;
   session.settle();if(session.isEnabled())void conversationLoop(lease.token);
  }
@@ -227,7 +250,8 @@ export function bindPremiumAssistantRuntime(){
   }
  }
  async function recognizeOnce(cycleId:string):Promise<{text:string;timing?:Record<string,number>}>{
-  if(isNativeAudioAvailable())return NativeAudio.startListening({language:basicLanguageRegistry[language].speechLocale,cycleId});
+  capturedLanguage=captureLease.consume(language);const captureControl=root!.querySelector<HTMLSelectElement>('[data-language-role="captureLanguage"]');if(captureControl)captureControl.value='';
+  if(isNativeAudioAvailable())return NativeAudio.startListening({language:basicLanguageRegistry[capturedLanguage].speechLocale,cycleId});
   const speechWindow=window as unknown as{SpeechRecognition?:RecognitionConstructor;webkitSpeechRecognition?:RecognitionConstructor};const Constructor=speechWindow.SpeechRecognition??speechWindow.webkitSpeechRecognition;if(!Constructor)throw new Error('microphone');
   return new Promise((resolve,reject)=>{
    const startedAt=performance.now();let speechStartedAt=startedAt;let speechEndedAt=startedAt;let settled=false;const instance=new Constructor();recognition=instance;
@@ -236,7 +260,7 @@ export function bindPremiumAssistantRuntime(){
    const rejectOnce=(error:unknown)=>{if(settled)return;settled=true;cleanup();reject(error);};
    const resolveOnce=(value:{text:string;timing?:Record<string,number>})=>{if(settled)return;settled=true;cleanup();resolve(value);};
    const cancel=()=>rejectOnce(new DOMException('Voice turn cancelled','AbortError'));cancelRecognitionPromise=cancel;
-   instance.lang=basicLanguageRegistry[language].speechLocale;instance.interimResults=false;instance.continuous=false;
+   instance.lang=basicLanguageRegistry[capturedLanguage].speechLocale;instance.interimResults=false;instance.continuous=false;
    instance.onspeechstart=()=>{if(!current()){recordStaleEvent(`stt-event:${cycleId}`,'speech-start');return;}speechStartedAt=performance.now();session.markSpeech();session.transition('SPEECH_DETECTED');const receipt=lastAudioStopReceipt;persistTelemetry({kind:'barge-in',platform:'browser',cycleId,newSpeechDetectedToOldAudioStopMs:receipt&&performance.now()-receipt.stoppedAtMs<30_000?Math.max(0,Math.round(receipt.stoppedAtMs-speechStartedAt)):0,audioQueueFlushed:receipt?.queueFlushed??true,at:Date.now()});};
    instance.onspeechend=()=>{if(!current()){recordStaleEvent(`stt-event:${cycleId}`,'speech-end');return;}speechEndedAt=performance.now();session.transition('TRANSCRIBING');};
    instance.onresult=event=>{if(!current()){recordStaleEvent(`stt-event:${cycleId}`,'result');rejectOnce(new DOMException('Stale speech result','AbortError'));return;}const resultAt=performance.now();resolveOnce({text:String(event.results?.[0]?.[0]?.transcript??''),timing:{startToSpeechMs:Math.round(speechStartedAt-startedAt),speechToEndMs:Math.round(speechEndedAt-speechStartedAt),silenceToEndMs:0,endToResultMs:Math.round(resultAt-speechEndedAt),totalRecognitionMs:Math.round(resultAt-startedAt)}});};
@@ -254,6 +278,7 @@ export function bindPremiumAssistantRuntime(){
     confirmedText=canonicalizeAgmaAssistantName(confirmedText);
     if(!confirmedText){status.textContent=m.emptyTranscript;return false;}
     delete response.dataset.answerFor;
+    const termAnswer=terminologyAnswer(confirmedText,language);if(termAnswer){recordConversation(confirmedText,termAnswer);await speakRuntimeMessage(termAnswer,'terminology');return true;}
     const clockAnswer=deviceClockAnswer(confirmedText,language);
     if(clockAnswer){recordConversation(confirmedText,clockAnswer);await speakRuntimeMessage(clockAnswer,'device-clock');return true;}
     const identityAnswer=assistantIdentityAnswer(confirmedText,language);
@@ -262,7 +287,7 @@ export function bindPremiumAssistantRuntime(){
      const labels=pendingEmailAction.payload?.availableEmailLabels??[];const selectedLabel=requestedContactEmailLabel(confirmedText,labels);
      if(!selectedLabel){const repeat=driverActionMessage('CLARIFICATION_REQUIRED','AGM_PERSONAL_CONTACT_EMAIL_AMBIGUOUS',language,pendingEmailAction);recordConversation(confirmedText,repeat);await speakRuntimeMessage(repeat,'contact-email-choice-repeat');return true;}
      const prepared:AndroidActionResolution={...pendingEmailAction,status:'RESOLVED',reason:'AGM_PERSONAL_CONTACT_EMAIL_CHOICE_PROVIDED',source:'REQUEST',confirmation:confirmationFor('EMAIL_DRAFT'),payload:{...pendingEmailAction.payload,requestedEmailLabel:selectedLabel}};pendingEmailAction=undefined;
-     const contactName=prepared.payload?.contactName??'';const announcement=language==='ro'?`Folosesc adresa ${selectedLabel} pentru ${contactName}. Deschid mesajul e-mail.`:language==='de'?`Ich verwende die Adresse ${selectedLabel} für ${contactName}. Ich öffne den E-Mail-Entwurf.`:`Using the ${selectedLabel} address for ${contactName}. Opening the email draft.`;
+     const contactName=prepared.payload?.contactName??'';const announcement=assistantActionCopy(language,'contactAddress',{label:selectedLabel,name:contactName});
      recordConversation(confirmedText,announcement);const announced=await speakRuntimeMessage(announcement,'contact-email-choice-accepted');if(!announced)return true;
      const result=await executeAndroidAction(confirmedText,prepared);const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
     }
@@ -293,7 +318,7 @@ export function bindPremiumAssistantRuntime(){
      const announcement=voiceActionExecutionAnnouncement(confirmation.pending.resolution,language);recordConversation(confirmedText,announcement);
      const announced=await speakRuntimeMessage(announcement,'voice-confirmation-accepted');
      const executionSequence=requestSequence;
-     if(!announced){status.textContent=m.playbackError;return true;}
+     if(!announced){showPlaybackNotice();return true;}
      const result=await executeAndroidAction(confirmation.pending.text,confirmation.pending.resolution,{agmConfirmed:true,stillAuthorized:()=>!disposed&&executionSequence===requestSequence});if(disposed||executionSequence!==requestSequence)return true;const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
     }
    const planningRequest=assistantThinkingProfile({confirmedText,history}).planning;
@@ -302,13 +327,13 @@ export function bindPremiumAssistantRuntime(){
    const contactLibrary=requestsFreshEmail(confirmedText)?{command:{handled:false as const},package:{status:'VERIFIED_NO_DATA' as const}}:await resolveProfilePersonalContactThroughAuthority({text:confirmedVoiceText(confirmedText),language,storage:localStorage,surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',domain:'PREMIUM'});
    const contactCommand=contactLibrary.command;
    if(!contactCommand.handled&&contactLibrary.package.status!=='VERIFIED_NO_DATA'){
-    const message=language==='ro'?'Biblioteca personală AGM nu a putut finaliza rezoluția. Nu am trimis cererea către Assistant-ul generic.':language==='de'?'Die persönliche AGM-Bibliothek konnte die Auflösung nicht abschließen. Die Anfrage wurde nicht an den generischen Assistenten weitergeleitet.':'AGM Personal Library could not complete resolution. The request was not sent to the generic Assistant.';
+    const message=assistantActionCopy(language,'libraryFailure');
     response.textContent=message;panel.hidden=false;status.textContent=message;return true;
    }
    if(contactCommand.handled){
     void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.global-library-authority.profile-contacts',reason:'Resolve an authorized Profile contact before generic Assistant fallback',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`library-contact:${contactLibrary.package.status}:${contactCommand.intent}:${contactCommand.mode}:${contactCommand.reason}`});
     if(!contactCommand.resolution){
-     const message=personalContactVoiceMessage(contactCommand,language);history.push(historyTurn('user',confirmedText),historyTurn('assistant',message));while(history.length>20)history.shift();saveHistory(history);renderHistory();answerText=message;response.textContent=message;panel.hidden=false;status.textContent=message;
+     const message=personalContactVoiceMessage(contactCommand,language);history.push(historyTurn('user',confirmedText,capturedLanguage),historyTurn('assistant',message,language));while(history.length>20)history.shift();saveHistory(history);renderHistory();answerLanguage=language;answerText=message;response.textContent=message;panel.hidden=false;status.textContent=message;
      const sequence=++requestSequence;const turnId=`personal-contact:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();await speak(message,sequence,turnId);if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return true;
     }
    }
@@ -332,10 +357,10 @@ export function bindPremiumAssistantRuntime(){
     const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
    }
    if(!isNativeAudioAvailable()&&await handleSpokenAndroidAssistantCommand(confirmedText,language,status))return true;
-  if(!navigator.onLine){session.transition('ERROR');status.textContent=connectionText(language,false);return false;}
+  if(!navigator.onLine){session.transition('ERROR');status.textContent=connectionText(uiLanguage,false);return false;}
     if(detectPremiumConversationIntent(confirmedText)==='navigate-to-car-mover'){
-    if(!isPremiumNavigationAllowed('carMover')){if(actionPanel)actionPanel.hidden=true;response.textContent='Accesul Car Mover nu este acordat. Deschid fluxul de acces.';panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return true;}
-     pendingAction={id:`action:${Date.now()}`,respondsToTurnId:`turn:${Date.now()}`,capability:'navigate-to-car-mover',summary:'Deschidere AGM Car Mover',payloadPreview:'/car-mover',producesExternalEffect:false,requiresHumanConfirmation:true};
+    if(!isPremiumNavigationAllowed('carMover')){if(actionPanel)actionPanel.hidden=true;response.textContent=assistantActionCopy(language,'accessDenied');panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return true;}
+     pendingAction={id:`action:${Date.now()}`,respondsToTurnId:`turn:${Date.now()}`,capability:'navigate-to-car-mover',summary:assistantActionCopy(language,'navigationSummary'),payloadPreview:'/car-mover',producesExternalEffect:false,requiresHumanConfirmation:true};
      const summary=`${premiumConversationMessages[language].actionPrepared} ${pendingAction.summary}?`;if(actionSummary)actionSummary.textContent=summary;
      if(actionPanel)actionPanel.hidden=false;response.textContent=summary;panel.hidden=false;return true;
     }
@@ -343,12 +368,12 @@ export function bindPremiumAssistantRuntime(){
   response.dataset.planEligible='false';if(retry)retry.hidden=true;retryText='';const sequence=++requestSequence;const turnId=`turn:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;activeRequest?.abort();lastAudioStopReceipt=await enqueueVoiceCancellation(()=>stopSpeaking());if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'before-model-request');return false;}const controller=new AbortController();activeRequest=controller;let timedOut=false;const timeout=window.setTimeout(()=>{timedOut=true;controller.abort();},35_000);session.transition('UNDERSTANDING');session.markEngineRequest();
   try{
    const context=readOperationalContext();const routing=await routeDeviceOperation({operation:'AGM_CONTEXT_REASONING',sensitivity:'PERSONAL',requiresAgmContext:true});if(routing.authority!=='AGM_AI')throw new PremiumAssistantClientError('network');const modelStartedAt=performance.now();let result:Awaited<ReturnType<typeof client.respond>>;
-   try{result=await client.respond({...(isNativeAudioAvailable()?{actionProtocol:'agma.actions.v1' as const,deviceNow:new Date().toISOString(),deviceTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}:{}),productId:'agm-cockpit',moduleId:context.situationId??'premium-cockpit',language,confirmedText,selectedTrafficRoute:driverRouteForQuestion(confirmedText),...(plans.selectedId()?{savedPlanId:plans.selectedId()}:{}),ownProfileContext:profileConversationContext(confirmedText,sessionStorage,localStorage),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',...context,history:history.slice(-20)},{signal:controller.signal});recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:true,atEpochMs:Date.now()});}
+   try{result=await client.respond({...(isNativeAudioAvailable()?{actionProtocol:'agma.actions.v1' as const,deviceNow:new Date().toISOString(),deviceTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}:{}),productId:'agm-cockpit',moduleId:context.situationId??'premium-cockpit',language,languageContext,confirmedText,selectedTrafficRoute:driverRouteForQuestion(confirmedText,language),...(plans.selectedId()?{savedPlanId:plans.selectedId()}:{}),ownProfileContext:profileConversationContext(confirmedText,sessionStorage,localStorage),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',...context,history:history.slice(-20).map(({role,text,occurredAt,language})=>({role,text,occurredAt,language}))},{signal:controller.signal});recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:true,atEpochMs:Date.now()});}
    catch(error){recordRoutingMetric({operation:'AGM_CONTEXT_REASONING',authority:'AGM_AI',executionMode:routing.executionMode,decisionLatencyMs:routing.decisionLatencyMs,executionLatencyMs:performance.now()-modelStartedAt,success:false,atEpochMs:Date.now()});throw error;}
    if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'model-response');return false;}session.markEngineResponse(result.timing);
    if(result.actionProposal?.arguments.action==='CALENDAR' && calendar.prepare(result.actionProposal)){
     androidConfirmation.clear();if(actionPanel)actionPanel.hidden=true;
-    const review=language==='ro'?'Am preg?tit evenimentul ?n calendarul AGMa. Verific? titlul, data ?i ora, completeaz? sf?r?itul ?i apas? Salveaz?. Nu este ?nc? salvat.':'The event is prepared in your AGMa calendar. Review it, enter the end time and press Save. It is not saved yet.';
+    const review=assistantLocalCopy(language,'calendarReview');
     recordConversation(confirmedText,review);answerText=review;response.textContent=review;panel.hidden=false;status.textContent=review;
     session.transition('PREPARING');session.markTtsRequest();const spoken=await speak(review,sequence,turnId);
     if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return spoken;
@@ -372,30 +397,31 @@ export function bindPremiumAssistantRuntime(){
     return spoken;
    }
 
-     const groundedText=enforceVerifiedContactBoundary(confirmedText,result.text,language,{trustedToolResponse:result.toolTrace?.tool==='gmail-inbox'});const privateGmail=Boolean(result.actionContext)||result.toolTrace?.tool==='gmail-inbox';let retrievedAction:AndroidActionResolution|null=null;if(result.actionContext){const activeContext=rememberDriverContext(result.actionContext,groundedText);retrievedAction=planningRequest?null:routeRetrievedAndroidAction(confirmedText,activeContext);void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_READONLY',requestedPermissionOrScope:'https://www.googleapis.com/auth/gmail.readonly',requestor:'agm.premium-assistant.gmail',reason:'Record authenticated Gmail retrieval used for driver context',risk:'MEDIUM',currentAuthority:result.toolTrace?.status==='SUCCESS'?'AUTHORIZED':'UNAVAILABLE',evidence:`gmail:${result.toolTrace?.status??'NONE'}:${result.sourceTrace.traceId}`});void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_AUTHORIZATION_PROTOCOL',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.premium-assistant.gmail',reason:'Record current Gmail authorization provider state',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`provider-snapshot:${result.toolTrace?.status??'NONE'}:${result.toolTrace?.errorCode??'NONE'}:${result.sourceTrace.traceId}`});}if(!privateGmail)recordConversation(confirmedText,groundedText);answerText=privateGmail?'':groundedText;response.textContent=groundedText;response.dataset.answerFor=confirmedText;response.dataset.planEligible=privateGmail?'false':'true';panel.hidden=false;
-    let spoken=true;if(!privateGmail){session.transition('PREPARING');session.markTtsRequest();renderLatency(session.snapshot());spoken=await speak(groundedText,sequence,turnId);}if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'tts-completion');return false;}if(!planningRequest&&result.actionContext&&isReplyDraftRequest(confirmedText,true)){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return prepareEmailReply(confirmedText);}if(retrievedAction){void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.gmail-action-router',reason:'Resolve requested Gmail follow-up action',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`gmail-route:${retrievedAction.status}:${retrievedAction.action??'NONE'}:${retrievedAction.reason}`});if(retrievedAction.status==='RESOLVED'){const actionResult=await executeAndroidAction(confirmedText,retrievedAction);status.textContent=driverActionMessage(actionResult.result,actionResult.fallback??'',language);if(actionResult.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));}else{status.textContent=driverActionMessage('CLARIFICATION_REQUIRED',retrievedAction.reason,language);}}activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return spoken;
-  }catch(error){if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'model-error');return false;}if(controller.signal.aborted&&!timedOut)return false;retryText=confirmedText;if(retry){retry.textContent=retryLabel(language);retry.hidden=false;}const failureText=timedOut?timeoutText(language):error instanceof PremiumAssistantClientError?premiumAssistantFailureMessage(error.reason,language):m.aiError;response.textContent=failureText;panel.hidden=false;status.textContent=failureText;session.transition('PREPARING');session.markTtsRequest();await speak(failureText,sequence,turnId);if(sequence===requestSequence&&!disposed){session.transition('ERROR');activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return false;}finally{window.clearTimeout(timeout);if(activeRequest===controller)activeRequest=undefined;if(sequence===requestSequence&&session.state()==='ERROR'){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}}
+     if(languageContext.documentTargetLanguage&&!result.languageSegments)result.speechUnavailable=true;
+     const groundedText=enforceVerifiedContactBoundary(confirmedText,result.text,language,{trustedToolResponse:result.toolTrace?.tool==='gmail-inbox'});if(result.languageSegments&&!validLanguageSegments(result.languageSegments,groundedText,languageContext)){delete result.languageSegments;result.speechUnavailable=true;}const privateGmail=Boolean(result.actionContext)||result.toolTrace?.tool==='gmail-inbox';let retrievedAction:AndroidActionResolution|null=null;if(result.actionContext){const activeContext=rememberDriverContext(result.actionContext,groundedText);retrievedAction=planningRequest?null:routeRetrievedAndroidAction(confirmedText,activeContext);void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_READONLY',requestedPermissionOrScope:'https://www.googleapis.com/auth/gmail.readonly',requestor:'agm.premium-assistant.gmail',reason:'Record authenticated Gmail retrieval used for driver context',risk:'MEDIUM',currentAuthority:result.toolTrace?.status==='SUCCESS'?'AUTHORIZED':'UNAVAILABLE',evidence:`gmail:${result.toolTrace?.status??'NONE'}:${result.sourceTrace.traceId}`});void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'GMAIL_AUTHORIZATION_PROTOCOL',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.premium-assistant.gmail',reason:'Record current Gmail authorization provider state',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`provider-snapshot:${result.toolTrace?.status??'NONE'}:${result.toolTrace?.errorCode??'NONE'}:${result.sourceTrace.traceId}`});}if(!privateGmail){recordConversation(confirmedText,groundedText,result.languageSegments,result.speechUnavailable);}answerText=privateGmail?'':groundedText;response.textContent=groundedText;response.dataset.answerFor=confirmedText;response.dataset.planEligible=privateGmail?'false':'true';panel.hidden=false;
+    let spoken=true;if(!privateGmail){session.transition('PREPARING');session.markTtsRequest();renderLatency(session.snapshot());spoken=result.speechUnavailable?(showPlaybackNotice(),false):await speakSegments(result.languageSegments??[{role:'explanation',language,text:groundedText}],sequence,turnId);}if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'tts-completion');return false;}if(!planningRequest&&result.actionContext&&isReplyDraftRequest(confirmedText,true)){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return prepareEmailReply(confirmedText);}if(retrievedAction){void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.gmail-action-router',reason:'Resolve requested Gmail follow-up action',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`gmail-route:${retrievedAction.status}:${retrievedAction.action??'NONE'}:${retrievedAction.reason}`});if(retrievedAction.status==='RESOLVED'){const actionResult=await executeAndroidAction(confirmedText,retrievedAction);status.textContent=driverActionMessage(actionResult.result,actionResult.fallback??'',language);if(actionResult.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));}else{status.textContent=driverActionMessage('CLARIFICATION_REQUIRED',retrievedAction.reason,language);}}activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;return spoken;
+  }catch(error){if(sequence!==requestSequence||disposed){recordStaleEvent(turnId,'model-error');return false;}if(controller.signal.aborted&&!timedOut)return false;retryText=confirmedText;if(retry){retry.textContent=retryLabel(uiLanguage);retry.hidden=false;}const failureText=timedOut?timeoutText(language):error instanceof PremiumAssistantClientError?premiumAssistantFailureMessage(error.reason,language):replyCopy.aiError;response.textContent=failureText;panel.hidden=false;status.textContent=failureText;session.transition('PREPARING');session.markTtsRequest();await speak(failureText,sequence,turnId);if(sequence===requestSequence&&!disposed){session.transition('ERROR');activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return false;}finally{window.clearTimeout(timeout);if(activeRequest===controller)activeRequest=undefined;if(sequence===requestSequence&&session.state()==='ERROR'){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}}
  }
   async function prepareEmailReply(text:string):Promise<boolean>{
    answerText='';
    if(text.length>2000){
-    const message=language==='ro'?'Scurtează textul răspunsului la cel mult 2000 de caractere.':language==='de'?'Kürze den Antworttext auf höchstens 2000 Zeichen.':'Shorten the reply to at most 2000 characters.';
+    const message=assistantLocalCopy(language,'replyLimit');
     await speakRuntimeMessage(message,'reply-too-long');return true;
    }
    const context=readDriverContext();
    if(!context?.senderEmail){
-    const message=language==='ro'?'Citește mai întâi e-mailul la care vrei să răspunzi, apoi spune-mi ce dorești să transmit.':language==='de'?'Lies zuerst die E-Mail vor, auf die du antworten möchtest, und sage mir dann, was du mitteilen möchtest.':'Read the email you want to reply to first, then tell me what to say.';
+    const message=assistantLocalCopy(language,'replyContext');
     await speakRuntimeMessage(message,'reply-context-required');return true;
    }
    const sequence=++requestSequence;activeRequest?.abort();const controller=new AbortController();activeRequest=controller;
    const timeout=window.setTimeout(()=>controller.abort(),35_000);session.transition('UNDERSTANDING');
    try{
-    const result=await client.respond({...replyDraftRequest(text,language),surface:isNativeAudioAvailable()?'ANDROID':'BROWSER'},{signal:controller.signal});
+    const result=await client.respond({...replyDraftRequest(text,language),languageContext,surface:isNativeAudioAvailable()?'ANDROID':'BROWSER'},{signal:controller.signal});
     if(disposed||sequence!==requestSequence)return false;
     const resolution=result.kind==='answer'?replyDraftResolution(context,result.text):null;
     if(!resolution){response.textContent=result.text;panel.hidden=false;return true;}
     androidConfirmation.prepare({text,resolution});
-    const prompt=language==='ro'?'Deschid această ciornă în aplicația de e-mail? Trimiterea o confirmi acolo.':language==='de'?'Soll ich diesen Entwurf in der E-Mail-App öffnen? Das Senden bestätigst du dort.':'Open this draft in your email app? You confirm sending there.';
+    const prompt=assistantActionCopy(language,'draftConfirmation');
     const preview=`${context.senderEmail}\n${resolution.payload?.subject}\n\n${result.text}\n\n${prompt}`;
     if(actionSummary)actionSummary.textContent=preview;if(actionPanel)actionPanel.hidden=false;
     const spoken=await speakRuntimeMessage(prompt,'reply-draft-preview');
@@ -403,38 +429,39 @@ export function bindPremiumAssistantRuntime(){
     response.textContent=preview;panel.hidden=false;return true;
    }catch{
     if(disposed||sequence!==requestSequence)return false;
-    const message=language==='ro'?'Nu am putut pregăti ciorna. Nu am trimis niciun mesaj. Încearcă din nou.':'The draft could not be prepared. No message was sent. Please try again.';
+    const message=assistantActionCopy(language,'draftFailure');
     await speakRuntimeMessage(message,'reply-draft-failed');return false;
    }finally{window.clearTimeout(timeout);if(activeRequest===controller)activeRequest=undefined;}
   }
   async function confirmPendingAction(){
     const prepared=androidConfirmation.consume();const executionSequence=requestSequence;if(prepared){if(actionPanel)actionPanel.hidden=true;const result=await executeAndroidAction(prepared.text,prepared.resolution,{agmConfirmed:true,stillAuthorized:()=>!disposed&&executionSequence===requestSequence});if(disposed||executionSequence!==requestSequence)return;const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return;}
   if(!pendingAction)return;
-  if(!isPremiumNavigationAllowed('carMover')){pendingAction=undefined;if(actionPanel)actionPanel.hidden=true;response.textContent='Accesul Car Mover nu este acordat. Deschid fluxul de acces.';panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return;}
+  if(!isPremiumNavigationAllowed('carMover')){pendingAction=undefined;if(actionPanel)actionPanel.hidden=true;response.textContent=assistantActionCopy(language,'accessDenied');panel.hidden=false;window.history.pushState({},'', '/access');window.dispatchEvent(new PopStateEvent('popstate'));return;}
   pendingAction=undefined;if(actionPanel)actionPanel.hidden=true;window.history.pushState({},'', '/car-mover');window.dispatchEvent(new PopStateEvent('popstate'));
  }
    function rejectPendingAction(){pendingAction=undefined;androidConfirmation.clear();if(actionPanel)actionPanel.hidden=true;response.textContent=premiumConversationMessages[language].actionRejected;panel.hidden=false;}
-  function recordConversation(userText:string,assistantText:string){history.push(historyTurn('user',userText),historyTurn('assistant',assistantText));while(history.length>20)history.shift();saveHistory(history);renderHistory();answerText=assistantText;}
-  async function speakRuntimeMessage(message:string,prefix:string){answerText=message;response.textContent=message;panel.hidden=false;status.textContent=message;const sequence=++requestSequence;const turnId=`${prefix}:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();const spoken=await speak(message,sequence,turnId);if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return spoken;}
- async function replayAnswer(){if(!answerText)return;const text=answerText;const lease=await preemptCurrentTurn('replay');if(!isLeaseCurrent(lease))return;session.beginCycle();session.markTranscript({manualReplayMs:0});const sequence=++requestSequence;const turnId=`replay:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();await speak(text,sequence,turnId);if(sequence!==requestSequence||!session.isGenerationCurrent(lease.token))return;activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;session.settle();if(session.isEnabled())void conversationLoop(lease.token);}
+  function recordConversation(userText:string,assistantText:string,segments?:LanguageSegment[],speechUnavailable=false){history.push(historyTurn('user',userText,capturedLanguage),{...historyTurn('assistant',assistantText,language),segments,speechUnavailable,languageContext});while(history.length>20)history.shift();saveHistory(history);renderHistory();answerText=assistantText;}
+  async function speakRuntimeMessage(message:string,prefix:string){answerLanguage=language;answerText=message;response.textContent=message;panel.hidden=false;status.textContent=message;const sequence=++requestSequence;const turnId=`${prefix}:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();const spoken=await speak(message,sequence,turnId);if(sequence===requestSequence&&!disposed){activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;}return spoken;}
+ async function replayAnswer(){if(!answerText)return;if(answerSpeechUnavailable){showPlaybackNotice();return;}const text=answerText;const lease=await preemptCurrentTurn('replay');if(!isLeaseCurrent(lease))return;answerText=text;response.textContent=text;panel.hidden=false;session.beginCycle();session.markTranscript({manualReplayMs:0});const sequence=++requestSequence;const turnId=`replay:${sequence}:${Date.now()}`;activeTurnId=turnId;runtimeRoot.dataset.activeVoiceTurn=turnId;session.transition('PREPARING');session.markTtsRequest();await speakSegments(answerSegments??[{role:'explanation',language:answerLanguage,text}],sequence,turnId);if(sequence!==requestSequence||!session.isGenerationCurrent(lease.token))return;activeTurnId=undefined;delete runtimeRoot.dataset.activeVoiceTurn;session.settle();if(session.isEnabled())void conversationLoop(lease.token);}
  async function cancelPlaybackOnly(){const lease=await preemptCurrentTurn('playback-stop');if(isLeaseCurrent(lease))session.settle();}
- async function speak(text:string,sequence:number,turnId:string){if(!text)return false;const speechLanguage=detectMessageLanguage(text,language);const speechLocale=basicLanguageRegistry[speechLanguage].speechLocale;const speechText=normalizeSpeechText(assistantTextForSpeech(text),speechLanguage);try{if(isNativeAudioAvailable()){await NativeAudio.speak({text:speechText,language:speechLocale,turnId});return sequence===requestSequence&&!disposed;}if(!window.speechSynthesis)throw new Error();await new Promise<void>((resolve,reject)=>{let settled=false;const finish=()=>{if(settled)return;settled=true;if(activeBrowserSpeech?.turnId===turnId)activeBrowserSpeech=undefined;resolve();};window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(speechText);utterance.lang=speechLocale;utterance.onstart=()=>{if(sequence!==requestSequence||turnId!==activeTurnId){recordStaleEvent(turnId,'tts-start');finish();return;}markAudioStarted(turnId);};utterance.onend=()=>{if(sequence!==requestSequence)recordStaleEvent(turnId,'tts-end');finish();};utterance.onerror=()=>{if(sequence!==requestSequence){recordStaleEvent(turnId,'tts-error');finish();return;}reject(new Error('playback'));};activeBrowserSpeech={turnId,resolve:finish};window.speechSynthesis.speak(utterance);});return sequence===requestSequence&&!disposed;}catch{if(sequence===requestSequence&&!disposed)status.textContent=m.playbackError;return false;}}
+ async function speakSegments(segments:LanguageSegment[],sequence:number,turnId:string){for(const segment of segments){if(disposed||sequence!==requestSequence||activeTurnId!==turnId)return false;if(!await speak(segment.text,sequence,turnId,segment.language))return false;}return true;}
+ async function speak(text:string,sequence:number,turnId:string,explicitLanguage=language){if(!text)return false;const speechLanguage=explicitLanguage;const speechLocale=basicLanguageRegistry[speechLanguage].speechLocale;const speechText=normalizeSpeechText(assistantTextForSpeech(text),speechLanguage);try{if(isNativeAudioAvailable()){await NativeAudio.speak({text:speechText,language:speechLocale,turnId});return sequence===requestSequence&&!disposed;}if(!window.speechSynthesis)throw new Error();await new Promise<void>((resolve,reject)=>{let settled=false;const finish=()=>{if(settled)return;settled=true;if(activeBrowserSpeech?.turnId===turnId)activeBrowserSpeech=undefined;resolve();};window.speechSynthesis.cancel();const voices=window.speechSynthesis.getVoices();const voice=voices.find(v=>v.lang.toLowerCase()===speechLocale.toLowerCase())??voices.find(v=>v.lang.toLowerCase().split('-')[0]===speechLanguage);if(!voice){reject(new Error('TTS_LANGUAGE_UNAVAILABLE'));return;}const utterance=new SpeechSynthesisUtterance(speechText);utterance.lang=speechLocale;utterance.voice=voice;utterance.onstart=()=>{if(sequence!==requestSequence||turnId!==activeTurnId){recordStaleEvent(turnId,'tts-start');finish();return;}markAudioStarted(turnId);};utterance.onend=()=>{if(sequence!==requestSequence)recordStaleEvent(turnId,'tts-end');finish();};utterance.onerror=()=>{if(sequence!==requestSequence){recordStaleEvent(turnId,'tts-error');finish();return;}reject(new Error('playback'));};activeBrowserSpeech={turnId,resolve:finish};window.speechSynthesis.speak(utterance);});return sequence===requestSequence&&!disposed;}catch{if(sequence===requestSequence&&!disposed)showPlaybackNotice();return false;}}
  async function stopSpeaking():Promise<RuntimeAudioStopReceipt>{const browserSpeech=activeBrowserSpeech;const stoppedTurnId=browserSpeech?.turnId??activeTurnId;activeBrowserSpeech=undefined;try{if(isNativeAudioAvailable()){const native=await NativeAudio.stopSpeaking();return{stoppedTurnId:native.stoppedTurnId??stoppedTurnId,stoppedAtMs:performance.now(),queueFlushed:native.queueFlushed,native};}window.speechSynthesis?.cancel();browserSpeech?.resolve();return{stoppedTurnId,stoppedAtMs:performance.now(),queueFlushed:true};}catch{browserSpeech?.resolve();return{stoppedTurnId,stoppedAtMs:performance.now(),queueFlushed:true};}}
  function recordStaleEvent(turnId:string,stage:string){const key=`${turnId}:${stage}`;if(staleTurnEvents.has(key))return;staleTurnEvents.add(key);persistTelemetry({kind:'stale-suppressed',turnId,stage,sequence:requestSequence,at:Date.now()});}
- function markAudioStarted(turnId:string,nativeRequestToStartMs?:number){if(turnId!==activeTurnId)return;session.markAudioStart(nativeRequestToStartMs);session.transition('SPEAKING');const telemetry=session.snapshot();persistTelemetry(telemetry);renderLatency(telemetry);}
+ function markAudioStarted(turnId:string,nativeRequestToStartMs?:number){if(turnId!==activeTurnId)return;clearPlaybackNotice();session.markAudioStart(nativeRequestToStartMs);session.transition('SPEAKING');const telemetry=session.snapshot();persistTelemetry(telemetry);renderLatency(telemetry);}
  function renderLatency(telemetry:ReturnType<VoiceSessionController['snapshot']>){if(!latency||!telemetry)return;const native=telemetry.nativeTiming??{};latency.textContent=`MIC→speech ${native.startToSpeechMs??'—'} ms · VAD ${native.silenceToEndMs??'—'} ms · STT ${native.endToResultMs??'—'} ms · orchestrator ${telemetry.serverTiming?.orchestratorMs??'—'} ms · model ${telemetry.serverTiming?.modelMs??telemetry.engineLatencyMs??'—'} ms · network ${telemetry.networkLatencyMs??'—'} ms · TTS→audio ${telemetry.ttsRequestToAudioStartMs??'—'} ms · transcript→audio ${telemetry.transcriptToAudioStartMs??'—'} ms · MIC→audio ${telemetry.micToAudioStartMs??'—'} ms`;latency.hidden=false;}
- function renderState(state:VoiceSessionState){runtimeRoot.dataset.voiceState=state;const visible=state==='LISTENING'?'LISTENING':state==='SPEECH_DETECTED'?'SPEECH_DETECTED':state==='SPEAKING'?'SPEAKING':state==='OFF'?'OFF':'PROCESSING';status.textContent=stateText[language][visible];toggle.classList.toggle('is-on',state!=='OFF');toggle.querySelector('span')!.textContent=state==='OFF'?'ASCULTARE ON':'ASCULTARE OFF';stop.hidden=true;}
- function renderHistory(){historyList.replaceChildren(...history.map(turn=>{const item=document.createElement('li');item.dataset.role=turn.role;const label=document.createElement('strong');label.textContent=turn.role==='assistant'?AGMA_ASSISTANT_NAME:m.transcript;const p=document.createElement('p');p.textContent=turn.text;item.append(label,p);return item;}));historyPanel.hidden=history.length===0;const last=[...history].reverse().find(turn=>turn.role==='assistant');if(last){answerText=last.text;response.textContent=last.text;panel.hidden=false;}}
+ function renderState(state:VoiceSessionState){runtimeRoot.dataset.voiceState=state;const visible=state==='LISTENING'?'LISTENING':state==='SPEECH_DETECTED'?'SPEECH_DETECTED':state==='SPEAKING'?'SPEAKING':state==='OFF'?'OFF':'PROCESSING';status.textContent=stateText[uiLanguage][visible];toggle.classList.toggle('is-on',state!=='OFF');toggle.querySelector('span')!.textContent=state==='OFF'?m.start:m.stop;stop.hidden=true;}
+ function renderHistory(){historyList.replaceChildren(...history.map(turn=>{const item=document.createElement('li');item.dataset.role=turn.role;const label=document.createElement('strong');label.textContent=turn.role==='assistant'?AGMA_ASSISTANT_NAME:m.transcript;const p=document.createElement('p');p.textContent=turn.text;item.append(label,p);return item;}));historyPanel.hidden=history.length===0;const last=[...history].reverse().find(turn=>turn.role==='assistant');if(last){answerSpeechUnavailable=last.speechUnavailable===true||(!last.language&&!last.segments);answerSegments=last.segments;answerLanguage=last.language??language;answerText=last.text;response.textContent=last.text;panel.hidden=false;}}
 }
 
-function loadHistory():HistoryTurn[]{try{const value=JSON.parse(sessionStorage.getItem(HISTORY_KEY)??'[]');return Array.isArray(value)?value.filter((turn):turn is HistoryTurn=>Boolean(turn)&&(turn.role==='user'||turn.role==='assistant')&&typeof turn.text==='string').map(turn=>({...turn,occurredAt:typeof turn.occurredAt==='string'&&Number.isFinite(new Date(turn.occurredAt).getTime())?turn.occurredAt:undefined})).slice(-20):[];}catch{return[];}}
+function loadHistory():HistoryTurn[]{try{const value=JSON.parse(sessionStorage.getItem(HISTORY_KEY)??'[]');return Array.isArray(value)?value.filter((turn):turn is HistoryTurn=>Boolean(turn)&&(turn.role==='user'||turn.role==='assistant')&&typeof turn.text==='string').map(turn=>({...turn,...restoreSpeechMetadata(turn),occurredAt:typeof turn.occurredAt==='string'&&Number.isFinite(new Date(turn.occurredAt).getTime())?turn.occurredAt:undefined})).slice(-20):[];}catch{return[];}}
 function saveHistory(history:HistoryTurn[]){sessionStorage.setItem(HISTORY_KEY,JSON.stringify(history.slice(-20)));}
-function historyTurn(role:HistoryTurn['role'],text:string):HistoryTurn{return{role,text,occurredAt:new Date().toISOString()};}
+function historyTurn(role:HistoryTurn['role'],text:string,language?:HistoryTurn['language']):HistoryTurn{return{role,text,language,occurredAt:new Date().toISOString()};}
 function persistTelemetry(value:unknown){if(!value)return;try{const rows=JSON.parse(sessionStorage.getItem(TELEMETRY_KEY)??'[]');const next=Array.isArray(rows)?rows:[];next.push(value);sessionStorage.setItem(TELEMETRY_KEY,JSON.stringify(next.slice(-50)));}catch{}}
 function readOperationalContext(){try{const value=JSON.parse(sessionStorage.getItem('agm.premium.trip-context.v1')??'null')??{};return{tripId:text(value.tripId),operationalCaseId:text(value.operationalCaseId),situationId:text(value.situationId)};}catch{return{};}}
 function text(value:unknown){return typeof value==='string'&&value.trim()?value.trim():undefined;}
 function confirmedVoiceText(value:string){return value.trim();}
 function permissionAuthority(value:string):'AUTHORIZED'|'DENIED'|'NOT_PROVEN'{return value==='granted'?'AUTHORIZED':value==='denied'?'DENIED':'NOT_PROVEN';}
-function connectionText(language:string,online:boolean){const copy:Record<string,[string,string]>={ro:['Conexiunea mobilă a revenit. Poți continua.','Nu există conexiune. Verifică datele mobile și încearcă din nou.'],de:['Die Verbindung ist wieder verfügbar. Sie können fortfahren.','Keine Verbindung. Prüfen Sie die mobilen Daten und versuchen Sie es erneut.'],en:['The connection is back. You can continue.','No connection. Check mobile data and try again.']};const [yes,no]=copy[language]??copy.en;return online?yes:no;}
-function timeoutText(language:string){return({ro:'Răspunsul durează prea mult. Verifică semnalul și încearcă din nou.',de:'Die Antwort dauert zu lange. Prüfen Sie das Signal und versuchen Sie es erneut.',en:'The response is taking too long. Check the signal and try again.'} as Record<string,string>)[language]??'The response is taking too long. Check the signal and try again.';}
-function retryLabel(language:string){return({ro:'↻ Încearcă din nou',de:'↻ Erneut versuchen',en:'↻ Try again'} as Record<string,string>)[language]??'↻ Retry';}
+function connectionText(language:import('../language-registry').BasicLanguageCode,online:boolean){return assistantLocalCopy(language,online?'online':'offline');}
+function timeoutText(language:import('../language-registry').BasicLanguageCode){return assistantLocalCopy(language,'timeout');}
+function retryLabel(language:import('../language-registry').BasicLanguageCode){return assistantLocalCopy(language,'retry');}

@@ -1,4 +1,5 @@
 import { preDepartureCopy, preDepartureLanguageLabels, preDepartureLanguages, type PreDepartureLanguage } from './pre-departure.i18n';
+import { afterDepartureAncillary } from '../poc02-after-departure/after-departure.ancillary-i18n';
 import type {
   PreDepartureAnswer,
   PreDepartureContext,
@@ -256,6 +257,7 @@ function normalizeViewState(state: PreDepartureViewState | PreDepartureSession):
 export function renderPreDepartureShell(state: PreDepartureViewState | PreDepartureSession) {
   const viewState = normalizeViewState(state);
   const copy = preDepartureCopy[viewState.language];
+  const navigationCopy = afterDepartureAncillary[viewState.language];
   const hasSelectedContexts = viewState.session.contexts.length > 0;
   const activeChecks = checkGroups.filter((check) =>
     check.contexts.some((context) => viewState.session.contexts.includes(context)),
@@ -275,18 +277,17 @@ export function renderPreDepartureShell(state: PreDepartureViewState | PreDepart
           <strong>AGM</strong>
           <span>Premium</span>
         </a>
-        <nav class="pre-departure-navigation" aria-label="AGM navigation">
+        <nav class="pre-departure-navigation" aria-label="${escapeHtml(navigationCopy.navigation)}">
           <a href="/premium" class="pre-departure-home pre-departure-home-primary">← Premium</a>
           <a href="/" class="pre-departure-home">Cockpit AGM</a>
-          <a href="/translator?quick=ocr" class="pre-departure-home">Cameră OCR</a>
-          <a href="/email?quick=email" class="pre-departure-home">Email</a>
-          <a href="/translator?quick=microphone" class="pre-departure-home">Microfon</a>
+          <a href="/translator?quick=ocr" class="pre-departure-home">${escapeHtml(navigationCopy.camera)}</a>
+          <a href="/email?quick=email" class="pre-departure-home">${escapeHtml(navigationCopy.email)}</a>
+          <a href="/translator?quick=microphone" class="pre-departure-home">${escapeHtml(navigationCopy.microphone)}</a>
         </nav>
       </header>
 
       <header class="pre-departure-header">
         <div>
-          <p class="pre-departure-kicker">${escapeHtml(copy.eyebrow)}</p>
           <h1>${escapeHtml(copy.title)}</h1>
           <p class="pre-departure-intro">${escapeHtml(copy.intro)}</p>
         </div>

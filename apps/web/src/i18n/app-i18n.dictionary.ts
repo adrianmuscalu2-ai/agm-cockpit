@@ -1,3 +1,7 @@
+import { ownerProfessionalReviewDictionary } from './owner-professional-review.dictionary';
+import { loadSafetyConsentDictionary } from './load-safety-consent.dictionary';
+import { contextualReviewDictionary } from './contextual-review.dictionary';
+import { publicRecoveryCatalog } from './public-recovery.dictionary';
 import { type AppI18nDictionary } from './app-i18n.types';
 import { premiumI18nDictionary } from './premium-i18n.dictionary';
 import { wave1BasicI18nDictionary } from './wave1-basic-i18n.dictionary';
@@ -2908,3 +2912,21 @@ for (const language of ['it', 'es', 'sv'] as const) {
 Object.assign(appI18nDictionary.it!, { 'profile.personalContactsMessengerCount': 'Canale Messenger: {count}', 'contact.messenger': 'Canale Messenger' });
 Object.assign(appI18nDictionary.es!, { 'profile.personalContactsMessengerCount': 'Canal Messenger: {count}', 'contact.messenger': 'Canal Messenger' });
 Object.assign(appI18nDictionary.sv!, { 'profile.personalContactsMessengerCount': 'Messenger-kanal: {count}', 'contact.messenger': 'Messenger-kanal' });
+
+// P1 linguistic foundation: isolated, general-UI recovery; private Turn catalogs are untouched.
+for (const language of Object.keys(publicRecoveryCatalog) as (keyof typeof publicRecoveryCatalog)[]) {
+  Object.assign(appI18nDictionary[language]!, publicRecoveryCatalog[language]);
+}
+
+// P1 continuation contextual review and consent: apply last.
+for (const language of Object.keys(contextualReviewDictionary) as (keyof typeof contextualReviewDictionary)[]) {
+  Object.assign(appI18nDictionary[language]!, contextualReviewDictionary[language]);
+}
+for (const language of Object.keys(loadSafetyConsentDictionary) as (keyof typeof loadSafetyConsentDictionary)[]) {
+  Object.assign(appI18nDictionary[language]!, loadSafetyConsentDictionary[language]);
+}
+
+// OWNER continuation: apply reviewed source/translation corrections after prior catalogs.
+for (const language of Object.keys(ownerProfessionalReviewDictionary) as (keyof typeof ownerProfessionalReviewDictionary)[]) {
+  Object.assign(appI18nDictionary[language]!, ownerProfessionalReviewDictionary[language]);
+}

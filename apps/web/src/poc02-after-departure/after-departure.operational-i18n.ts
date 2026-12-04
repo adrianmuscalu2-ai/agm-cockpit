@@ -4,6 +4,8 @@ import type {
 } from './after-departure.types';
 import type { AfterDepartureLanguage } from './after-departure.i18n';
 import { finalLanguageOperationalDictionary } from '../i18n/final-language-operational.dictionary';
+import { afterDepartureOperationalLocales } from './after-departure.operational-locales';
+import { afterDepartureAncillary, afterDepartureSemanticCorrections } from './after-departure.ancillary-i18n';
 
 type ScenarioContent = {
   actions: readonly string[];
@@ -138,7 +140,14 @@ const unsafeActions = {
   en: ['Do not use the detailed flow while driving.', 'Stop at the first safe opportunity.'],
 };
 
-export const afterDepartureOperationalEnglish = {
+export const afterDepartureOperationalEnglish: {
+  scenarios: Record<AfterDepartureScenario, ScenarioContent>;
+  limitations: readonly string[];
+  escalationLabels: Record<string, string>;
+  factLabels: Record<string, string>;
+  emergencyActions: readonly string[];
+  unsafeActions: readonly string[];
+} = {
   scenarios: en,
   limitations: limitations.en,
   escalationLabels: escalationLabels.en!,
@@ -146,6 +155,22 @@ export const afterDepartureOperationalEnglish = {
   emergencyActions: emergencyActions.en,
   unsafeActions: unsafeActions.en,
 };
+
+function operationalDictionary(language: Exclude<AfterDepartureLanguage, 'ro'>): typeof afterDepartureOperationalEnglish {
+  if (language === 'it' || language === 'es' || language === 'sv') {
+    return finalLanguageOperationalDictionary[language].afterDepartureOperational;
+  }
+  if (language === 'de') return {
+    scenarios: de, limitations: limitations.de, escalationLabels: escalationLabels.de!,
+    factLabels: factLabels.de!, emergencyActions: emergencyActions.de, unsafeActions: unsafeActions.de,
+  };
+  if (language === 'en') return afterDepartureOperationalEnglish;
+  return afterDepartureOperationalLocales[language];
+}
+
+export function afterDepartureFactLabel(language: Exclude<AfterDepartureLanguage, 'ro'>, key: string): string {
+  return operationalDictionary(language).factLabels[key] ?? key;
+}
 
 export function localizeAssessmentContent(
   assessment: AfterDepartureAssessment,
@@ -161,8 +186,8 @@ export function localizeAssessmentContent(
     };
   }
 
-  if (language === 'it' || language === 'es' || language === 'sv') {
-    const dictionary = finalLanguageOperationalDictionary[language].afterDepartureOperational;
+  {
+    const dictionary = operationalDictionary(language);
     const content = dictionary.scenarios[assessment.scenario];
     const actions = assessment.state === 'UNSAFE_TO_INTERACT'
       ? dictionary.unsafeActions
@@ -171,27 +196,17 @@ export function localizeAssessmentContent(
         : content.actions;
     return {
       actions,
-      prohibited: content.prohibited,
+      prohibited: assessment.state === 'UNSAFE_TO_INTERACT'
+        ? [afterDepartureAncillary[language].unsafeProhibition]
+        : assessment.scenario === 'language'
+          ? [content.prohibited[0], afterDepartureSemanticCorrections[language].userReview]
+          : content.prohibited,
       limitations: dictionary.limitations,
-      escalation: assessment.escalation.map((item) => dictionary.escalationLabels[item as keyof typeof dictionary.escalationLabels] ?? item),
+      escalation: assessment.escalation.map((item) => item === 'responsabil-marfă'
+        ? afterDepartureSemanticCorrections[language].cargoResponsible
+        : dictionary.escalationLabels[item as keyof typeof dictionary.escalationLabels] ?? item),
       missingFacts: assessment.missingFacts.map((item) => dictionary.factLabels[item as keyof typeof dictionary.factLabels] ?? item),
     };
   }
 
-  const supportedLanguage = language === 'de' ? 'de' : 'en';
-  const content = (supportedLanguage === 'de' ? de : en)[assessment.scenario];
-  const actions =
-    assessment.state === 'UNSAFE_TO_INTERACT'
-      ? unsafeActions[supportedLanguage]
-      : assessment.state === 'EMERGENCY' && assessment.scenario !== 'incident'
-        ? emergencyActions[supportedLanguage]
-        : content.actions;
-
-  return {
-    actions,
-    prohibited: content.prohibited,
-    limitations: limitations[supportedLanguage],
-    escalation: assessment.escalation.map((item) => escalationLabels[language]?.[item] ?? escalationLabels.en?.[item] ?? item),
-    missingFacts: assessment.missingFacts.map((item) => factLabels[language]?.[item] ?? factLabels.en?.[item] ?? item),
-  };
 }

@@ -1,3 +1,6 @@
+import { readLanguageContext, saveLanguageContext, clearLanguageContext, languagePreferenceStorage, languageContextKey, renderDocumentSourceLanguageControl } from './i18n/language-context';
+import { version as packageVersion } from '../package.json';
+import { shellContinuationCopy } from './i18n/shell-continuation-copy';
 import { applicationAccessText } from './application-access/application-access.i18n';
 import './styles.css';
 import { Capacitor } from '@capacitor/core';
@@ -248,7 +251,7 @@ type ViewName =
 type EmailComposeMode = 'general' | 'manual';
 type ServiceAvailability = 'checking' | 'online' | 'offline';
 
-const APP_VERSION = 'A.G.M. Cockpit 1.9.2';
+const APP_VERSION = `A.G.M. Cockpit ${packageVersion}`;
 const APP_BRAND_RELATION: Record<BasicLanguageCode, string> = {
   ro: 'A.G.M. Cockpit — parte din ecosistemul AGM Transporte.',
   de: 'A.G.M. Cockpit — Teil des AGM-Transporte-Ökosystems.',
@@ -276,6 +279,7 @@ const ocrArchiveRepository = createOcrArchiveRepository(createEphemeralOcrArchiv
 const sharedArchiveClient = createSharedArchiveClient({ surface: surfaceForRuntime(Capacitor.isNativePlatform()) });
 const tutorialRepository = createTutorialRepository(window.localStorage);
 const initialProfile = readProfile(window.sessionStorage);
+initialProfile.preferredLanguage = readLanguageContext(languagePreferenceStorage(), initialProfile.preferredLanguage).uiLanguage;
 initialProfile.applicationAccess = readApplicationAccess(window.localStorage, initialProfile.applicationAccess);
 saveProfile(window.sessionStorage, initialProfile);
 const initialContacts = readContacts(window.localStorage);
@@ -293,7 +297,8 @@ async function restorePremiumAccessForNavigation() {
   }
 }
 
-const translatorState = createTranslatorState(initialProfile.preferredLanguage);
+const initialLanguages = readLanguageContext(languagePreferenceStorage(), initialProfile.preferredLanguage);
+const translatorState = createTranslatorState(initialLanguages.documentTargetLanguage ?? initialProfile.preferredLanguage);
 const incidentsState = createIncidentsState({
   incidents: initialIncidentJournal,
   incidentFilters: emptyIncidentFilters(),
@@ -387,7 +392,7 @@ const state = attachMailLegacyFacade(attachTranslatorLegacyFacade(attachContacts
   emailTutorialStep: 0,
   emailTutorialOpenedFromHelp: false,
   roadmapInvitationOpen: false,
-  targetLanguage: initialProfile.preferredLanguage,
+  targetLanguage: initialLanguages.interlocutorLanguage === 'und' ? initialProfile.preferredLanguage : initialLanguages.interlocutorLanguage,
   status: t(uiLanguageFromProfile(initialProfile.preferredLanguage), 'app.ready'),
 }, incidentsState), ocrState), contactsState), translatorState), mailState);
 
@@ -467,6 +472,11 @@ state.emailTutorialOpen =
   state.view === 'email' &&
   !tutorialRepository.isEmailTutorialCompleted();
 
+function documentSourceLanguage(text: string): LanguageCode {
+ const context = readLanguageContext(languagePreferenceStorage(), state.profile.preferredLanguage);
+ return context.documentLanguage === 'und' ? detectMessageLanguage(text, context.conversationLanguage) : context.documentLanguage;
+}
+
 function uiLanguage() {
   return uiLanguageFromProfile(state.profile.preferredLanguage);
 }
@@ -509,6 +519,7 @@ const contactManagerController = createContactManagerController({
 const ocrController = createOcrController({
   state,
   ocrState,
+  sourceLanguage: () => readLanguageContext(languagePreferenceStorage(), state.profile.preferredLanguage).documentLanguage,
   render,
   compress: compressImageForHistory,
   recognize: recognizeTextFromImage,
@@ -561,7 +572,20 @@ window.addEventListener('popstate', () => {
   render();
 });
 
+window.addEventListener('agm-language-context-changed', () => {
+  const context = readLanguageContext(languagePreferenceStorage(), state.profile.preferredLanguage);
+  const uiChanged = context.uiLanguage !== state.profile.preferredLanguage;
+  state.profile.preferredLanguage = context.uiLanguage;
+  if (uiChanged) state.status = moduleStatus(state.view);
+  if (context.documentTargetLanguage) state.translatorTargetLanguage = context.documentTargetLanguage;
+  if (context.interlocutorLanguage !== 'und') state.targetLanguage = context.interlocutorLanguage;
+  saveProfile(sessionStorage, state.profile); render();
+});
+window.addEventListener('storage', event => { if (event.key === languageContextKey) window.dispatchEvent(new Event('agm-language-context-changed')); });
+
 function render() {
+  const savedLanguageContext = readLanguageContext(languagePreferenceStorage(), state.profile.preferredLanguage);
+  saveLanguageContext(languagePreferenceStorage(), { ...savedLanguageContext, uiLanguage: state.profile.preferredLanguage });
   activeQuickLanguageMenuCleanup?.();
   activeQuickLanguageMenuCleanup = null;
   document.documentElement.lang = state.profile.preferredLanguage;
@@ -736,7 +760,7 @@ function renderHomeHeader() {
     <header class="home-topbar">
       <button class="home-brand" data-module="home" data-admin-trigger type="button" aria-label="${escapeHtml(t(language, 'home.title'))}">
         <strong>A.G.M.</strong>
-        <span>Cockpit 1.9.2</span>
+        <span>Cockpit ${packageVersion}</span>
       </button>
       <div class="home-profile-control">
         <div class="home-language-control" title="${escapeHtml(t(language, 'header.quickProfileTitle'))}">
@@ -1542,6 +1566,7 @@ function renderOcrPage() {
       ${isContextAnalysisFlow ? renderBasicAnalysisSteps(textConfirmed, Boolean(isTransportDocumentFlow ? transportDocumentAnalysis : isTachographFlow ? tachographAnalysis : isDashboardTextFlow ? dashboardTextAnalysis : isLegislationFlow ? legislationAnalysis : cargoSafetyAnalysis)) : ''}
       <section class="cockpit-input" aria-labelledby="ocr-capture-title">
         <h2 id="ocr-capture-title">${escapeHtml(copy.capture)}</h2>
+        ${renderOcrSourceLanguageControl(language)}
         <div class="quick-actions actions">
           <button id="ocrTakePhoto" type="button" ${state.isOcrProcessing ? 'disabled' : ''}>${escapeHtml(copy.camera)}</button>
           <button id="ocrChooseImage" type="button" ${state.isOcrProcessing ? 'disabled' : ''}>${escapeHtml(copy.file)}</button>
@@ -2097,7 +2122,7 @@ function renderProfile() {
                   <header>${entry.iconUri ? `<img class="application-access-icon" src="${escapeHtml(entry.iconUri)}" alt="" />` : '<span class="application-access-icon application-access-icon-placeholder" aria-hidden="true">APP</span>'}<strong>${escapeHtml(entry.appName)}</strong><code>${escapeHtml(entry.packageName)}</code></header>
                   <p class="application-access-state">${escapeHtml(applicationAccessText(language, entry.safetyClass === 'HARD_BLOCKED' ? 'Excluded sensitive application' : entry.enabled ? 'Enabled by you' : 'Access disabled'))}</p>
                   <label><span>${escapeHtml(applicationAccessText(language, 'AGMa access'))}</span><input type="checkbox" data-app-enabled="${escapeHtml(entry.packageName)}" ${entry.enabled ? 'checked' : ''} ${entry.safetyClass === 'HARD_BLOCKED' ? 'disabled' : ''} /></label>
-                  <label><span>${language==='ro'?'Conține date sensibile — exclude accesul':'Contains sensitive data — exclude access'}</span><input type="checkbox" data-app-sensitive="${escapeHtml(entry.packageName)}" ${entry.sensitive ? 'checked' : ''} /></label>
+                  <label><span>${escapeHtml(shellContinuationCopy[language].sensitive)}</span><input type="checkbox" data-app-sensitive="${escapeHtml(entry.packageName)}" ${entry.sensitive ? 'checked' : ''} /></label>
                   <div class="application-access-capabilities">
                     ${entry.restrictedActions.filter(action => action === 'OPEN_APP').map((action) => `<label><span>${escapeHtml(applicationAccessText(language, 'Open application'))}</span><input type="checkbox" data-app-action="${escapeHtml(entry.packageName)}" data-action="${escapeHtml(action)}" ${entry.allowedActions.includes(action as ApplicationAction) ? 'checked' : ''} ${!entry.enabled || entry.safetyClass === 'HARD_BLOCKED' ? 'disabled' : ''} /></label>`).join('')}
                   </div>
@@ -2552,6 +2577,7 @@ function renderGlobalCameraOcrDialog() {
   const failure = session.failure ? globalCameraOcrFailureCopy(session.failure) : '';
   return `<div class='global-ocr-overlay' role='presentation'><section class='global-ocr-dialog' role='dialog' aria-modal='true' aria-labelledby='global-ocr-title' ${session.processing ? 'aria-busy=true' : ''}>
     <header><div><span>CAMERA / OCR</span><h2 id='global-ocr-title'>${escapeHtml(copy.title)}</h2><p>${escapeHtml(copy.description)}</p></div><button id='globalOcrClose' type='button' aria-label='${escapeHtml(t(language, 'common.close'))}'>×</button></header>
+    ${renderOcrSourceLanguageControl(language)}
     <div class='global-ocr-capture-actions'><button id='globalOcrTakePhoto' class='primary' type='button' ${session.processing ? 'disabled' : ''}>${escapeHtml(copy.camera)}</button><button id='globalOcrChooseImage' type='button' ${session.processing ? 'disabled' : ''}>${escapeHtml(copy.file)}</button><input id='globalOcrCameraInput' class='visually-hidden' type='file' accept='image/*' capture='environment' /><input id='globalOcrFileInput' class='visually-hidden' type='file' accept='image/*' /></div>
     <small>${escapeHtml(copy.local)}</small>
     ${session.processing ? `<p class='global-ocr-progress' role='status'>${escapeHtml(t(language, 'ocr.status.processing'))}</p>` : ''}
@@ -2563,6 +2589,7 @@ function renderGlobalCameraOcrDialog() {
 }
 
 function globalCameraOcrFailureCopy(failure: GlobalCameraOcrFailure) {
+  if (failure === 'source-language-required') return t(uiLanguage(), 'ocr.status.sourceLanguageRequired');
   if (failure === 'authorization-denied') return audioMessage('Camera nu a fost deschisă deoarece Permission Guardian nu a demonstrat autoritatea necesară.', 'Die Kamera wurde nicht geöffnet, weil Permission Guardian die erforderliche Berechtigung nicht nachgewiesen hat.', 'The camera was not opened because Permission Guardian did not prove the required authority.');
   if (failure === 'permission-denied') return audioMessage('Permisiunea camerei a fost refuzată. Acordați permisiunea în setările browserului sau Android.', 'Die Kameraberechtigung wurde verweigert. Erteilen Sie sie in den Browser- oder Android-Einstellungen.', 'Camera permission was denied. Grant it in browser or Android settings.');
   if (failure === 'camera-unavailable') return audioMessage('Camera fizică nu este disponibilă pe acest dispozitiv.', 'Die physische Kamera ist auf diesem Gerät nicht verfügbar.', 'The physical camera is unavailable on this device.');
@@ -2581,7 +2608,7 @@ function bindShared() {
     bindPremiumAssistantRuntime();
     bindCarMoverRuntime();
   bindTurnCommandNavigation();
-    bindAgmatcc(uiLanguage());
+    bindAgmatcc('ro-RO'); // Private operational surface keeps its existing Romanian language.
   bindPremiumGovernanceRuntime(state.adminAccessVerified);
   bindCopilotRuntime();
   document.querySelectorAll<HTMLButtonElement>('[data-global-action]').forEach((control) => {
@@ -3354,6 +3381,7 @@ function bindTranslator() {
       }
 
       state.translatorTargetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),documentTargetLanguage:language});
       state.status = t(uiLanguage(), 'translator.status.resultLanguageChanged', { language: languageLabel(language) });
       render();
     });
@@ -3363,6 +3391,7 @@ function bindTranslator() {
     const language = normalizeLanguage((event.target as HTMLSelectElement).value);
     if (!language) return;
     state.translatorTargetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),documentTargetLanguage:language});
     state.status = t(uiLanguage(), 'translator.status.resultLanguageChanged', { language: languageLabel(language) });
     render();
   });
@@ -3589,6 +3618,7 @@ function bindEmailAssistant() {
       }
 
       state.targetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),interlocutorLanguage:language});
       applySelectedTemplateLanguage(language);
       markMailDraftChanged();
       state.status = mailStatus('resultLanguage', languageLabel(language));
@@ -3609,6 +3639,7 @@ function bindEmailAssistant() {
     const language = normalizeLanguage((event.target as HTMLSelectElement).value);
     if (!language) return;
     state.targetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),interlocutorLanguage:language});
     state.status = mailStatus('resultLanguage', languageLabel(language));
     render();
   });
@@ -3664,6 +3695,7 @@ function bindTextCorrector() {
       }
 
       state.translatorTargetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),documentTargetLanguage:language});
       state.status = t(uiLanguage(), 'textCorrector.status.languageChanged', { language: languageLabel(language) });
       render();
     });
@@ -3673,6 +3705,7 @@ function bindTextCorrector() {
     const language = normalizeLanguage((event.target as HTMLSelectElement).value);
     if (!language) return;
     state.translatorTargetLanguage = language;
+      saveLanguageContext(languagePreferenceStorage(),{...readLanguageContext(languagePreferenceStorage(),uiLanguage()),documentTargetLanguage:language});
     state.status = t(uiLanguage(), 'textCorrector.status.languageChanged', { language: languageLabel(language) });
     render();
   });
@@ -3761,7 +3794,18 @@ async function requestGlobalCameraInput(inputId: 'globalOcrCameraInput' | 'globa
   input.click();
 }
 
+function renderOcrSourceLanguageControl(language: LanguageCode) {
+  const source = readLanguageContext(languagePreferenceStorage(), language).documentLanguage;
+  return `<div data-ocr-source-control>${renderDocumentSourceLanguageControl(language, source)}${source === 'und' ? `<p role="status">${escapeHtml(t(language, 'ocr.status.sourceLanguageRequired'))}</p>` : ''}</div>`;
+}
+
 function bindGlobalCameraOcr() {
+  document.querySelectorAll<HTMLSelectElement>('[data-ocr-source-control] [data-document-source-language]').forEach(select => select.addEventListener('change', () => {
+    const storage = languagePreferenceStorage();
+    saveLanguageContext(storage, { ...readLanguageContext(storage, uiLanguage()), documentLanguage: select.value as LanguageCode | 'und' });
+    ocrController.cancel();
+    render();
+  }));
   document.querySelectorAll<HTMLElement>('[data-copilot-camera], [data-car-mover-quick=ocr], a[data-module=ocr]').forEach((trigger) => {
     trigger.addEventListener('click', (event) => {
       if (!isGlobalCameraOcrOrigin(state.view)) return;
@@ -3784,16 +3828,16 @@ function bindGlobalCameraOcr() {
 
   document.querySelector<HTMLButtonElement>('#globalOcrTakePhoto')?.addEventListener('click', () => void requestGlobalCameraInput('globalOcrCameraInput'));
   document.querySelector<HTMLButtonElement>('#globalOcrChooseImage')?.addEventListener('click', () => void requestGlobalCameraInput('globalOcrFileInput'));
-  document.querySelector<HTMLButtonElement>('#globalOcrClose')?.addEventListener('click', () => globalCameraOcr.close());
-  document.querySelector<HTMLButtonElement>('#globalOcrDone')?.addEventListener('click', () => globalCameraOcr.close());
+  document.querySelector<HTMLButtonElement>('#globalOcrClose')?.addEventListener('click', () => { ocrController.cancel(); globalCameraOcr.close(); });
+  document.querySelector<HTMLButtonElement>('#globalOcrDone')?.addEventListener('click', () => { ocrController.cancel(); globalCameraOcr.close(); });
   document.querySelector<HTMLButtonElement>('#globalOcrReopen')?.addEventListener('click', () => {
     if (isGlobalCameraOcrOrigin(state.view)) openGlobalCameraOcr(state.view);
   });
-  document.querySelector<HTMLButtonElement>('#globalOcrDismissResult')?.addEventListener('click', () => globalCameraOcr.clear());
+  document.querySelector<HTMLButtonElement>('#globalOcrDismissResult')?.addEventListener('click', () => { ocrController.cancel(); globalCameraOcr.clear(); });
   const copyResult = () => void copyPlainText(globalCameraOcr.snapshot.text);
   document.querySelector<HTMLButtonElement>('#globalOcrCopy')?.addEventListener('click', copyResult);
   document.querySelector<HTMLButtonElement>('#globalOcrDialogCopy')?.addEventListener('click', copyResult);
-  const editResult = (event: Event) => globalCameraOcr.edit((event.target as HTMLTextAreaElement).value);
+  const editResult = (event: Event) => { ocrController.cancel(); globalCameraOcr.edit((event.target as HTMLTextAreaElement).value); };
   document.querySelector<HTMLTextAreaElement>('#globalOcrContextText')?.addEventListener('input', editResult);
   document.querySelector<HTMLTextAreaElement>('#globalOcrDialogText')?.addEventListener('input', editResult);
   bindInput('globalOcrCameraInput');
@@ -4077,7 +4121,7 @@ function registerServiceWorker() {
   }
 
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=agm-cockpit-1.9.2-webapi-20261121', { updateViaCache: 'none' }).catch(() => {
+    navigator.serviceWorker.register('/sw.js?v=agm-cockpit-2.0.0-webapi-20261204', { updateViaCache: 'none' }).catch(() => {
       state.status = t(uiLanguage(), 'status.pwaUnavailable');
     });
   });
@@ -4129,6 +4173,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#retryDashboardWarning')?.addEventListener('click', () => { dashboardWarningVisionResult = null; dashboardWarningConfirmed = false; state.ocrImageDataUrl = ''; render(); });
 
   input('ocrExtractedText', (value) => {
+    ocrController.cancel();
     state.ocrExtractedText = value;
     transportDocumentTextConfirmed = false;
     transportDocumentAnalysis = null;
@@ -4250,6 +4295,7 @@ function bindOcrPage() {
     void saveCurrentOcrDocument();
   });
   document.querySelector<HTMLButtonElement>('#ocrClearResult')?.addEventListener('click', () => {
+    ocrController.cancel();
     state.ocrImageDataUrl = '';
     state.ocrExtractedText = '';
     state.ocrConfidence = 0;
@@ -4281,7 +4327,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#transportAnalysisCopy')?.addEventListener('click', () => {
     if (!transportDocumentAnalysis) return;
     void copyPlainText(formatTransportDocumentResult(transportDocumentAnalysis)).then(() => {
-      state.status = 'Răspunsul contextual a fost copiat.';
+      state.status = shellContinuationCopy[uiLanguage()].copied;
       render();
     });
   });
@@ -4310,7 +4356,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#tachographAnalysisCopy')?.addEventListener('click', () => {
     if (!tachographAnalysis) return;
     void copyPlainText(formatTachographResult(tachographAnalysis)).then(() => {
-      state.status = 'Răspunsul Tahograf a fost copiat.';
+      state.status = shellContinuationCopy[uiLanguage()].copied;
       render();
     });
   });
@@ -4339,7 +4385,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#dashboardTextAnalysisCopy')?.addEventListener('click', () => {
     if (!dashboardTextAnalysis) return;
     void copyPlainText(formatDashboardTextResult(dashboardTextAnalysis)).then(() => {
-      state.status = 'Răspunsul pentru mesajul din bord a fost copiat.';
+      state.status = shellContinuationCopy[uiLanguage()].copied;
       render();
     });
   });
@@ -4368,7 +4414,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#legislationAnalysisCopy')?.addEventListener('click', () => {
     if (!legislationAnalysis) return;
     void copyPlainText(formatLegislationResult(legislationAnalysis)).then(() => {
-      state.status = 'Răspunsul legislativ contextual a fost copiat.';
+      state.status = shellContinuationCopy[uiLanguage()].copied;
       render();
     });
   });
@@ -4397,7 +4443,7 @@ function bindOcrPage() {
   document.querySelector<HTMLButtonElement>('#cargoSafetyAnalysisCopy')?.addEventListener('click', () => {
     if (!cargoSafetyAnalysis) return;
     void copyPlainText(formatCargoSafetyResult(cargoSafetyAnalysis)).then(() => {
-      state.status = 'Răspunsul pentru siguranța încărcăturii a fost copiat.';
+      state.status = shellContinuationCopy[uiLanguage()].copied;
       render();
     });
   });
@@ -4462,7 +4508,7 @@ async function saveCurrentOcrDocument() {
   if (!imageDataUrl || !extractedText) return;
   const id = createLocalId();
   const createdAt = new Date().toISOString();
-  const sourceLanguage = detectMessageLanguage(extractedText, state.profile.preferredLanguage);
+  const sourceLanguage = documentSourceLanguage(extractedText);
   const legacyItem: OcrHistoryItem = {
     id, createdAt, sourceLanguage, targetLanguage: state.translatorTargetLanguage,
     imageDataUrl, extractedText, translatedText: '',
@@ -4555,11 +4601,11 @@ async function openAdminReportInExternalEmail() {
   try {
     const { openEmailComposer } = await import('./native-email');
     await openEmailComposer(state.recipient, state.subject, state.message);
-    state.status = 'Aplicația de e-mail a fost deschisă. Atașează capturile înainte de trimitere.';
+    state.status = shellContinuationCopy[uiLanguage()].emailOpened;
   } catch (error) {
     state.lastTechnicalError = sanitizeTechnicalError(error);
     await copyPlainText(state.message);
-    state.status = 'Aplicația de e-mail nu este disponibilă. Raportul a fost copiat.';
+    state.status = shellContinuationCopy[uiLanguage()].emailUnavailable;
   }
   render();
 }
@@ -5425,7 +5471,7 @@ function runTextCorrector(mode = state.correctorMode) {
   state.correctorMode = mode;
   state.correctorResult = correctText({
     text,
-    sourceLanguage: detectMessageLanguage(text, state.profile.preferredLanguage),
+    sourceLanguage: documentSourceLanguage(text),
     targetLanguage: state.translatorTargetLanguage,
     mode,
     sourceModule: state.correctorSourceModule,
@@ -5984,7 +6030,7 @@ async function archiveCurrentTranslation() {
       payload: {
         sourceText,
         translatedText,
-        sourceLanguage: detectMessageLanguage(sourceText, state.profile.preferredLanguage),
+        sourceLanguage: documentSourceLanguage(sourceText),
         targetLanguage: state.translatorTargetLanguage,
       },
       searchText: `${sourceText}\n${translatedText}`,
@@ -6084,34 +6130,7 @@ function isUuid(value: string) {
 }
 
 function sharedArchiveUiCopy() {
-  const language = uiLanguage();
-  if (language === 'ro') return {
-    archiveTranslation: 'Arhivează traducerea',
-    archiveTranslationDescription: 'Salvează explicit traducerea în biblioteca personală AGM.',
-    translationMissing: 'Nu există încă o traducere completă de arhivat.',
-    translationSaved: 'Traducerea a fost arhivată în biblioteca personală AGM.',
-    translationFailed: 'Traducerea nu a fost arhivată. Verifică autentificarea și conexiunea.',
-    ocrSavedShared: 'Documentul OCR a fost salvat local și în arhiva personală AGM.',
-    ocrSavedLocal: 'Documentul OCR a fost salvat numai local; sincronizarea nu a fost disponibilă.',
-  };
-  if (language === 'de') return {
-    archiveTranslation: 'Übersetzung archivieren',
-    archiveTranslationDescription: 'Übersetzung ausdrücklich im persönlichen AGM-Archiv speichern.',
-    translationMissing: 'Es gibt noch keine vollständige Übersetzung zum Archivieren.',
-    translationSaved: 'Die Übersetzung wurde im persönlichen AGM-Archiv gespeichert.',
-    translationFailed: 'Die Übersetzung wurde nicht archiviert. Anmeldung und Verbindung prüfen.',
-    ocrSavedShared: 'Das OCR-Dokument wurde lokal und im persönlichen AGM-Archiv gespeichert.',
-    ocrSavedLocal: 'Das OCR-Dokument wurde nur lokal gespeichert; Synchronisierung war nicht verfügbar.',
-  };
-  return {
-    archiveTranslation: 'Archive translation',
-    archiveTranslationDescription: 'Explicitly save the translation in the personal AGM archive.',
-    translationMissing: 'There is no complete translation to archive yet.',
-    translationSaved: 'The translation was saved in the personal AGM archive.',
-    translationFailed: 'The translation was not archived. Check authentication and connectivity.',
-    ocrSavedShared: 'The OCR document was saved locally and in the personal AGM archive.',
-    ocrSavedLocal: 'The OCR document was saved locally only; sync was unavailable.',
-  };
+  return shellContinuationCopy[uiLanguage()];
 }
 
 function deleteProfileData() {
@@ -6138,6 +6157,8 @@ function deleteContactData() {
 }
 
 async function deleteOcrHistoryData() {
+  ocrController.cancel();
+  globalCameraOcr.clear();
   try {
     await ocrArchiveRepository.clear();
   } catch {
@@ -6154,14 +6175,16 @@ async function deleteOcrHistoryData() {
 }
 
 function deletePreferenceData() {
-  window.localStorage.removeItem(profileLanguageKey);
+  ocrController.cancel();
+  let cleared = clearLanguageContext(languagePreferenceStorage(), defaultProfile().preferredLanguage);
+  try { window.localStorage.removeItem(profileLanguageKey); } catch { cleared = false; }
   state.profile = {
     ...state.profile,
     preferredLanguage: defaultProfile().preferredLanguage,
   };
   state.targetLanguage = state.profile.preferredLanguage;
   state.translatorTargetLanguage = state.profile.preferredLanguage;
-  state.status = t(uiLanguage(), 'legal.status.preferencesDeleted');
+  state.status = cleared ? t(uiLanguage(), 'legal.status.preferencesDeleted') : shellContinuationCopy[uiLanguage()].preferenceResetVolatile;
   render();
 }
 
@@ -6177,6 +6200,9 @@ function deleteLegalAcceptance() {
 }
 
 async function resetAllLocalData() {
+  ocrController.cancel();
+  globalCameraOcr.clear();
+  clearLanguageContext(languagePreferenceStorage(), defaultProfile().preferredLanguage);
   for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
     const key = window.localStorage.key(index);
     if (key?.startsWith('agm.')) window.localStorage.removeItem(key);
@@ -6294,14 +6320,14 @@ function resetProfile() {
 }
 
 function setProfileLanguage(preferredLanguage: LanguageCode) {
+  const uiChanged = state.profile.preferredLanguage !== preferredLanguage;
   state.profile = {
     ...state.profile,
     preferredLanguage,
   };
-  state.targetLanguage = preferredLanguage;
-  state.translatorTargetLanguage = preferredLanguage;
-  applySelectedTemplateLanguage(preferredLanguage);
+  // UI selection does not change document or interlocutor language.
   state.profile = saveProfile(window.sessionStorage, state.profile);
+  if (uiChanged) state.status = moduleStatus(state.view);
 }
 
 function emailSignature(language: LanguageCode): string {
@@ -6336,7 +6362,7 @@ function moduleStatus(view: ViewName) {
   }
 
   if (view === 'access') {
-    return 'Access & Entitlements — separare activă, enforcement online în pregătire.';
+    return shellContinuationCopy[uiLanguage()].accessTitle;
   }
 
   if (view === 'email') {

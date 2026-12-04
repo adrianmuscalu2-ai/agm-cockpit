@@ -1,6 +1,7 @@
 import { type LanguageCode } from './emailLanguage';
 import { supportedLanguages } from './emailLanguage';
 import { finalLanguageOperationalDictionary } from './i18n/final-language-operational.dictionary';
+import { recoveredEmailTemplates } from './i18n/email-template-recovery';
 
 export type MessageCategory = 'transport' | 'clients' | 'logistics' | 'documents' | 'emergencies';
 
@@ -34,7 +35,10 @@ function template(id: string, category: MessageCategory, variables: string[], co
           const translatedTemplates = finalLanguageOperationalDictionary[language].emailTemplates as Record<string, EmailTemplateContent>;
           return [language, translatedTemplates[id]];
         }
-        const localized = language === 'ro' || language === 'de' || language === 'en' ? content[language] : content.en;
+        const localized = language === 'ro' || language === 'de' || language === 'en'
+          ? content[language]
+          : recoveredEmailTemplates[language][id as keyof typeof recoveredEmailTemplates.fr];
+        if (!localized) throw new Error(`Missing email template ${language}:${id}`);
         return [language, { subject: localized[0], message: localized[1] }];
       }),
     ) as Record<LanguageCode, EmailTemplateContent>,

@@ -1,5 +1,6 @@
 import { t } from '../i18n/app-i18n';
 import type { UiLanguage } from '../i18n/app-i18n.types';
+import { isBasicLanguageCode } from '../language-registry';
 import { analyzeLoadSafetyImage, LoadSafetyApiError } from './load-safety.api';
 import { validateLoadSafetyImageFile } from './load-safety.module';
 import { loadSafetyUiState, renderLoadSafetyContent } from './load-safety.view';
@@ -135,7 +136,7 @@ function refresh() {
 }
 
 function normalizeLanguage(value: string): UiLanguage {
-  return value === 'de' || value === 'en' ? value : 'ro';
+  return isBasicLanguageCode(value) ? value : 'ro';
 }
 
 function escapeHtml(value: string) {

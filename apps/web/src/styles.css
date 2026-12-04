@@ -854,3 +854,35 @@
     border-radius: 1rem 1rem 0 0;
   }
 }
+
+/* Localized AGMa controls remain live text, not English words painted in a raster.
+   Preserve the original asset file and the other product surfaces. */
+.view-premiumVoice {
+  --agm-global-glass-panel: rgba(2, 12, 28, .94);
+  --agm-global-glass-soft: rgba(2, 12, 28, .92);
+  --agm-global-glass-control: #071d30;
+}
+.premium-assistant-view::after {
+  background-image: radial-gradient(ellipse at 50% 20%, rgba(12, 72, 112, .36), #010714 80%);
+  background-size: cover;
+  opacity: 1;
+}
+.premium-assistant-view::before { filter: blur(28px) saturate(1.1); opacity: .16; }
+.premium-assistant-view .premium-assistant-panel { margin-top: 1.25rem; }
+.premium-assistant-view .premium-module,
+.premium-assistant-view .premium-intro { background: rgba(2, 12, 28, .94); }
+.premium-assistant-view [data-language-controls] {
+  width: min(960px, calc(100% - 2rem));
+  margin: 0 auto 1.25rem;
+  border: 1px solid rgba(104, 211, 255, .46);
+  border-radius: 1rem;
+  padding: .8rem;
+  background: #051321;
+}
+.view-premiumVoice .global-quick-actions {
+  position: static;
+  transform: none;
+  width: min(960px, calc(100% - 2rem));
+  margin: 1rem auto;
+  background: #051321;
+}

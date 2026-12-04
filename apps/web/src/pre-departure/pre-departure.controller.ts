@@ -1,3 +1,4 @@
+import {situationUiLanguageEvent,isSituationLanguageStorageEvent,renderSituationLanguageMarkup} from '../premium-situation-router/situation-ui-language';
 import {
   createPreDepartureSession,
   transitionPreDeparture,
@@ -21,6 +22,9 @@ import {
 } from './pre-departure.report';
 import { createPreDepartureUuid } from './pre-departure.uuid';
 import { createPreDepartureJourneyFacade } from './pre-departure.facade';
+import {readPageUiLanguage,savePageUiLanguage} from '../i18n/page-language-preference';
+import {languagePreferenceNotice} from '../i18n/language-context';
+import {preDepartureShareData,preDepartureShareFeedback} from './pre-departure.share';
 
 const STORAGE_KEY = 'agm.e6.pre-departure.session.v1';
 const PREMIUM_LANGUAGE_KEY = 'agm.premium.language';
@@ -45,6 +49,13 @@ const notApplicableReasons: Record<PreDepartureLanguage, string> = {
   sv: 'Inte tillämpligt för vald kontext',
 };
 
+const openReviewNotes: Record<PreDepartureLanguage, string> = {
+  ro: 'Revizuire locală deschisă', de: 'Lokale Prüfung offen', en: 'Open local review',
+  it: 'Verifica locale aperta', es: 'Revisión local abierta', sv: 'Lokal granskning öppen',
+  fr: 'Vérification locale ouverte', nl: 'Lokale controle open', ru: 'Открыта локальная проверка',
+  pl: 'Otwarta weryfikacja lokalna', tr: 'Yerel inceleme açık', sq: 'Shqyrtim lokal i hapur',
+};
+
 export function applyPreDepartureAnswer(
   session: PreDepartureSession,
   checkId: PreDepartureCheckId,
@@ -55,7 +66,7 @@ export function applyPreDepartureAnswer(
     answerType === 'confirmed'
       ? { status: 'confirmed' }
       : answerType === 'problem'
-        ? { status: 'problem', note: 'Open local review' }
+        ? { status: 'problem', note: openReviewNotes[language] }
         : { status: 'not-applicable', reason: notApplicableReasons[language] };
 
   if (session.state === 'BLOCKED' || session.state === 'READY_TO_CONFIRM') {
@@ -66,7 +77,7 @@ export function applyPreDepartureAnswer(
     return transitionPreDeparture(session, { type: 'ANSWER_CONFIRMED', checkId });
   }
   if (answerType === 'problem') {
-    return transitionPreDeparture(session, { type: 'ANSWER_PROBLEM', checkId, note: 'Open local review' });
+    return transitionPreDeparture(session, { type: 'ANSWER_PROBLEM', checkId, note: openReviewNotes[language] });
   }
   return transitionPreDeparture(session, {
     type: 'ANSWER_NOT_APPLICABLE_WITH_REASON',
@@ -159,7 +170,7 @@ function persist(session: PreDepartureSession, language: string) {
         return [{
           checkId,
           status: answer.status,
-          note: answer.status === 'problem' ? answer.note ?? 'Open local review' : undefined,
+          note: answer.status === 'problem' ? answer.note ?? openReviewNotes[normalizePreDepartureLanguage(language)] : undefined,
           notApplicableReason: answer.status === 'not-applicable' ? answer.reason : undefined,
           answeredAt: updatedAt,
         }];
@@ -222,12 +233,15 @@ function apiState(state: PreDepartureSession['state']) {
   return state === 'NOT_STARTED' || state === 'CONTEXT_SELECTION' ? 'DRAFT' : state;
 }
 
-function render(root: HTMLElement, state: PreDepartureViewState) {
-  root.innerHTML = renderPreDepartureShell(state);
+function render(root: HTMLElement, state: PreDepartureViewState, languageOnly=false) {
+  document.documentElement.lang=state.language;
+  const notice=languagePreferenceNotice(state.language);
+  const markup=(notice?`<p role="status" data-language-persistence-notice>${notice}</p>`:'')+renderPreDepartureShell(state);
+  if(languageOnly)renderSituationLanguageMarkup(root,markup);else root.innerHTML=markup;
 }
 
 export function mountPreDepartureShell(root: HTMLElement) {
-  let language = normalizePreDepartureLanguage(
+  let language = readPageUiLanguage(
     window.sessionStorage.getItem(PREMIUM_LANGUAGE_KEY) ?? window.sessionStorage.getItem('agm.pre-departure.language'),
   );
   let session = createPreDepartureSession();
@@ -237,14 +251,14 @@ export function mountPreDepartureShell(root: HTMLElement) {
 
   const restored = safeParse(window.sessionStorage.getItem(STORAGE_KEY));
   if (restored) {
-    language = normalizePreDepartureLanguage(restored.language);
+    language = readPageUiLanguage(restored.language);
     const restoredResult = transitionPreDeparture(session, { type: 'RESTORE_SESSION', session: restored });
     if (restoredResult.applied) {
       session = restoredResult.session;
     }
   }
 
-  const draw = () => {
+  const draw = (languageOnly=false) => {
     const viewState: PreDepartureViewState = {
       language,
       session,
@@ -252,7 +266,7 @@ export function mountPreDepartureShell(root: HTMLElement) {
       saved: Boolean(window.sessionStorage.getItem(STORAGE_KEY)),
       feedback,
     };
-    render(root, viewState);
+    render(root, viewState,languageOnly);
   };
 
   const selectedContexts = () => [
@@ -291,12 +305,13 @@ export function mountPreDepartureShell(root: HTMLElement) {
 
     if (target.matches('[data-pre-departure-language]')) {
       language = normalizePreDepartureLanguage(target.value);
+      savePageUiLanguage(language);
       document.documentElement.lang = language;
       window.sessionStorage.setItem('agm.pre-departure.language', language);
       window.sessionStorage.setItem(PREMIUM_LANGUAGE_KEY, language);
       persist(session, language);
       feedback = '';
-      draw();
+      window.dispatchEvent(new Event(situationUiLanguageEvent));
       return;
     }
 
@@ -385,7 +400,7 @@ export function mountPreDepartureShell(root: HTMLElement) {
         draw();
         return;
       }
-      language = normalizePreDepartureLanguage(stored.language);
+      language = readPageUiLanguage(stored.language);
       session = restoredResult.session;
       window.sessionStorage.setItem('agm.pre-departure.language', language);
       window.sessionStorage.setItem(PREMIUM_LANGUAGE_KEY, language);
@@ -452,12 +467,11 @@ export function mountPreDepartureShell(root: HTMLElement) {
     }
 
     if (action === 'share-whatsapp') {
-      const text = `AGM · Înainte de plecare\nStare: ${session.state}\nContexte: ${session.contexts.join(', ')}\nConfirmare: ${session.confirmation?.confirmedAt ?? '-'}`;
       if (!navigator.share) {
-        feedback = 'Partajarea nu este disponibilă pe acest dispozitiv.';
+        feedback = preDepartureShareFeedback[language].unavailable;
       } else {
-        await navigator.share({ title: 'AGM · Înainte de plecare', text });
-        feedback = 'Panoul Share a fost deschis. Selectează WhatsApp și confirmă personal trimiterea.';
+        await navigator.share(preDepartureShareData(session,language));
+        feedback = preDepartureShareFeedback[language].opened;
       }
       draw();
       return;
@@ -472,6 +486,16 @@ export function mountPreDepartureShell(root: HTMLElement) {
       draw();
     }
   });
+
+  const updateUiLanguage = () => {
+    const selected=selectedContexts();
+    language=readPageUiLanguage(language);
+    feedback='';
+    draw(true);
+    root.querySelectorAll<HTMLInputElement>('[data-pre-departure-context]').forEach(input=>{input.checked=selected.includes(input.dataset.preDepartureContext as PreDepartureContext);});
+  };
+  window.addEventListener(situationUiLanguageEvent,updateUiLanguage);
+  window.addEventListener('storage',(event)=>{if(isSituationLanguageStorageEvent(event))updateUiLanguage();});
 
   const syncConnectivity = () => {
     draw();
@@ -489,7 +513,7 @@ export function mountPreDepartureShell(root: HTMLElement) {
           session: stored,
         });
         if (restoredResult.applied) {
-          language = normalizePreDepartureLanguage(stored.language);
+          language = readPageUiLanguage(stored.language);
           session = restoredResult.session;
         }
       }

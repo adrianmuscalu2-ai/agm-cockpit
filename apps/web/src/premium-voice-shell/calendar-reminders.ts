@@ -1,3 +1,4 @@
+import {personalCalendarCopy} from './personal-calendar-copy';
 import { evaluatePermissionRequest } from '../android-action-layer/permission-guardian.client';
 import { NativeReminders, hasNativeReminders, type LocalReminder } from './native-reminders';
 import type { CalendarEvent } from './personal-calendar.runtime';
@@ -36,10 +37,11 @@ export async function scheduleLocalReminder(event:CalendarEvent,offset:number,st
  if(!stillAuthorized()||scope!==await owner())throw new Error('REMINDER_CANCELLED');
  return NativeReminders.schedule({owner:scope,id:event.id,title:event.title,startAtEpochMs:Date.parse(event.startAt),revision:event.revision,offsetMinutes:offset,confirmed:true,notificationEvidence,scheduleEvidence});
 }
-export function reminderMessage(error:unknown,ro:boolean){
+export function reminderMessage(error:unknown,language:string|boolean){
+ const m=personalCalendarCopy(typeof language==='boolean'?(language?'ro':'en'):language);
  const code=error instanceof Error?error.message:'';
- if(code.includes('EXACT_SETTINGS'))return ro?'Activează „Alarme și mementouri” în Android, revino și apasă din nou Activează memento.':'Allow Alarms & reminders in Android, return and activate again.';
- if(code.includes('NOTIFICATIONS'))return ro?'Notificările sunt oprite în Android. Mementoul nu a fost programat.':'Notifications are blocked in Android. Reminder was not scheduled.';
- if(code.includes('TIME_INVALID'))return ro?'Ora mementoului a trecut. Alege un interval viitor.':'The reminder time has passed. Choose a future time.';
- return ro?'Mementoul nu a fost confirmat. Reîncarcă agenda și verifică permisiunile.':'Reminder not confirmed. Reload the agenda and check permissions.';
+ if(code.includes('EXACT_SETTINGS'))return m.exact;
+ if(code.includes('NOTIFICATIONS'))return m.notifications;
+ if(code.includes('TIME_INVALID'))return m.past;
+ return m.unconfirmed;
 }

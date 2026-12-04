@@ -1,3 +1,5 @@
+import {panelLocale} from '../i18n/panel-catalog';
+import { runtimeExtraCopy, passwordValidationExtra } from './access-extra-copy';
 import { createPremiumAccessClient, PremiumAccessClientError } from './premium-access.client';
 import { decidePremiumAccess } from './premium-access.guard';
 import { clearVerifiedPremiumAccess, registerVerifiedPremiumAccess } from './premium-access.navigation';
@@ -11,6 +13,7 @@ const apiBaseUrl = configured || development;
 const REMEMBERED_EMAIL_KEY = 'agm.auth.rememberedEmail';
 
 const runtimeCopy = {
+  ...runtimeExtraCopy,
   ro: { show:'Arată parola', hide:'Ascunde parola', checking:'Verificare în curs…', closed:'Sesiunea a fost închisă. AGM Basic rămâne disponibil.', signIn:'Autentificați-vă pentru verificarea accesului Premium.', entitlement:'Verificare entitlement…', valid:'Acces Premium valid.', basic:'Cont Basic — accesul Premium nu este acordat.', auth:'Autentificare necesară.', unavailable:'Accesul nu poate fi verificat. Premium este refuzat sigur.', generic:'Autentificarea nu a putut fi finalizată.', network:'Serviciul de autentificare nu este disponibil. Verificați conexiunea.', invalid:'Cererea de autentificare nu este validă. Verificați adresa de e-mail.', rejected:'Datele de autentificare nu au fost acceptate.', forbidden:'Contul nu permite această autentificare.', rate:'Prea multe încercări. Așteptați un minut și încercați o singură dată.', server:'Serviciul de autentificare a întâmpinat o eroare internă.', incomplete:'Serviciul de autentificare a returnat un răspuns incomplet.' },
   de: { show:'Passwort anzeigen', hide:'Passwort ausblenden', checking:'Überprüfung läuft…', closed:'Die Sitzung wurde beendet. AGM Basic bleibt verfügbar.', signIn:'Melden Sie sich an, um den Premium-Zugang zu prüfen.', entitlement:'Berechtigung wird geprüft…', valid:'Premium-Zugang gültig.', basic:'Basic-Konto — Premium-Zugang wurde nicht erteilt.', auth:'Anmeldung erforderlich.', unavailable:'Der Zugang kann nicht geprüft werden. Premium wird sicher verweigert.', generic:'Die Anmeldung konnte nicht abgeschlossen werden.', network:'Der Anmeldedienst ist nicht verfügbar. Prüfen Sie die Verbindung.', invalid:'Die Anmeldeanfrage ist ungültig. Prüfen Sie die E-Mail-Adresse.', rejected:'Die Anmeldedaten wurden nicht akzeptiert.', forbidden:'Dieses Konto erlaubt diese Anmeldung nicht.', rate:'Zu viele Versuche. Warten Sie eine Minute und versuchen Sie es einmal erneut.', server:'Beim Anmeldedienst ist ein interner Fehler aufgetreten.', incomplete:'Der Anmeldedienst hat eine unvollständige Antwort geliefert.' },
   en: { show:'Show password', hide:'Hide password', checking:'Verification in progress…', closed:'The session was closed. AGM Basic remains available.', signIn:'Sign in to verify Premium access.', entitlement:'Verifying entitlement…', valid:'Premium access valid.', basic:'Basic account — Premium access was not granted.', auth:'Authentication required.', unavailable:'Access cannot be verified. Premium is safely denied.', generic:'Sign-in could not be completed.', network:'The authentication service is unavailable. Check the connection.', invalid:'The authentication request is invalid. Check the email address.', rejected:'The sign-in details were not accepted.', forbidden:'This account does not permit this sign-in.', rate:'Too many attempts. Wait one minute and try once more.', server:'The authentication service encountered an internal error.', incomplete:'The authentication service returned an incomplete response.' },
@@ -22,6 +25,7 @@ const runtimeCopy = {
 type RuntimeCopy = (typeof runtimeCopy)[keyof typeof runtimeCopy];
 
 const passwordValidationCopy = {
+  ...passwordValidationExtra,
   ro: 'Parola trebuie să conțină minimum 8 caractere.',
   de: 'Das Passwort muss mindestens 8 Zeichen enthalten.',
   en: 'The password must contain at least 8 characters.',
@@ -31,7 +35,7 @@ const passwordValidationCopy = {
 } as const;
 
 export function bindPremiumAccessRuntime(language: BasicLanguageCode = 'ro') {
-  const text: RuntimeCopy = language in runtimeCopy ? runtimeCopy[language as keyof typeof runtimeCopy] : runtimeCopy.en;
+  const text: RuntimeCopy = runtimeCopy[panelLocale(language)];
   const root = document.querySelector<HTMLElement>('[data-access-enforcement]');
   if (!root) return;
   if (!apiBaseUrl) {
@@ -115,7 +119,7 @@ async function refresh(root: HTMLElement, client: ReturnType<typeof createPremiu
 }
 
 export function loginFailureMessage(error: PremiumAccessClientError | null, language: BasicLanguageCode = 'ro') {
-  const locale = language in runtimeCopy ? language as keyof typeof runtimeCopy : 'en';
+  const locale = panelLocale(language);
   const text = runtimeCopy[locale];
   if (!error) return text.generic;
   if (error.reason === 'network') return text.network;
