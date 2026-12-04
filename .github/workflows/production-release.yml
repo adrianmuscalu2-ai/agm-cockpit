@@ -500,6 +500,63 @@ jobs:
           path: evidence/agent-accountability/production/operational-linguist-v1-activation.json
           if-no-files-found: error
           retention-days: 14
+      - name: Exercise C4 inspector failover before runtime truth
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc_response=$(curl --fail --silent --show-error --max-time 15 \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=agm%3Aproduction-machine-provisioning")
+          provisioning_token=$(jq -er '.value' <<<"$oidc_response")
+          echo "::add-mask::$provisioning_token"
+          subject="c4-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          provision_body=$(jq -nc --arg subject "$subject" '{subject:$subject,expiresInDays:1}')
+          provisioned=$(curl --fail --silent --show-error \
+            -X POST https://api.agmcockpit.com/api/v1/auth/deploy/machines \
+            -H "Authorization: Bearer $provisioning_token" \
+            -H 'Content-Type: application/json' \
+            --data "$provision_body")
+          identity_id=$(jq -er '.data.identityId // .data.clientId' <<<"$provisioned")
+          credential_id=$(jq -er '.data.credentialId' <<<"$provisioned")
+          client_id=$(jq -er '.data.clientId' <<<"$provisioned")
+          client_secret=$(jq -er '.data.clientSecret' <<<"$provisioned")
+          echo "::add-mask::$client_secret"
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            if [ -n "${identity_id:-}" ]; then
+              curl --fail --silent --show-error \
+                -X POST "https://api.agmcockpit.com/api/v1/auth/deploy/machines/$identity_id/revoke" \
+                -H "Authorization: Bearer $provisioning_token" \
+                -H 'Content-Type: application/json' \
+                --data '{"reason":"C4 production certification cleanup."}' >/dev/null || true
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          token_body=$(jq -nc --arg id "$client_id" --arg secret "$client_secret" '{grant_type:"client_credentials",client_id:$id,client_secret:$secret}')
+          issued=$(curl --fail --silent --show-error \
+            -X POST https://api.agmcockpit.com/api/v1/auth/m2m/token \
+            -H 'Content-Type: application/json' \
+            --data "$token_body")
+          access_token=$(jq -er '.access_token' <<<"$issued")
+          echo "::add-mask::$access_token"
+          test "$(jq -er '.scope' <<<"$issued")" = 'acp:read'
+          failover_status=$(curl --silent --show-error --output /tmp/agm-c4-result.json --write-out '%{http_code}' \
+            -X POST https://api.agmcockpit.com/api/v1/auth/deploy/machines/inspector-failover/exercise \
+            -H "Authorization: Bearer $access_token" \
+            -H 'Content-Type: application/json')
+          test "$failover_status" = '200' -o "$failover_status" = '201'
+          jq -e '
+            .data
+            | .contractVersion == "agent-runtime-accountability.v2"
+              and .inspector.primaryRecovered == true
+              and .inspector.failoverPreserved == true
+              and .incidents.open == 0
+              and .verdict.finalAgentRuntimePass == "PASS"
+          ' /tmp/agm-c4-result.json >/dev/null
+          rm -f /tmp/agm-c4-result.json
+          echo 'C4_INSPECTOR_FAILOVER=PASS'
       - name: Verify TURN operational truth after canonical activation
         shell: bash
         run: |
