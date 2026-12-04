@@ -11,6 +11,8 @@ const gmailReplayCandidate = '20261125210000_gmail_replay_suppression';
 const gmailReplayCandidateSha256 = 'a3640207ecc62fcaa432d9a6094509f829eefc215e50c00da8974a384ca448ef';
 const operationalLinguistMandateCandidate = '20261201180000_reconcile_operational_linguist_v1_mandates';
 const operationalLinguistMandateCandidateSha256 = '734084aac6c9ba69e29b7522f7d3db51e8fc1c1413d223cc7569ceb935993946';
+const operationalLinguistP1Candidate = '20261204030000_reconcile_operational_linguist_v1_p1';
+const operationalLinguistP1CandidateSha256 = '9c119e57d1418057d08f365eb4f7e72c7334b3c22327ebb2f7d34c813f4ce311';
 
 describe('DATA-001 persistence contract', () => {
   it('keeps PostgreSQL as the explicit datasource provider', () => {
@@ -39,6 +41,7 @@ describe('DATA-001 persistence contract', () => {
       ...DATA001_PERSISTENCE_CONTRACT.expectedMigrations.map(([name]) => name),
       gmailReplayCandidate,
       operationalLinguistMandateCandidate,
+      operationalLinguistP1Candidate,
     ].sort());
     for (const [name, expectedHash] of DATA001_PERSISTENCE_CONTRACT.expectedMigrations) {
       const sql = readFileSync(resolve(migrationsRoot, name, 'migration.sql'));
@@ -65,6 +68,15 @@ describe('DATA-001 persistence contract', () => {
     for (const identity of ['agm.authority.control-plane', 'premium-linguist-it', 'premium-linguist-es', 'premium-linguist-sv']) {
       expect(value).toContain(identity);
     }
+  });
+
+  it('pins the additive operational linguist P1 reconciliation', () => {
+    const sql = readFileSync(resolve(migrationsRoot, operationalLinguistP1Candidate, 'migration.sql'), 'utf8');
+    expect(createHash('sha256').update(sql).digest('hex')).toBe(operationalLinguistP1CandidateSha256);
+    expect(sql).toContain('sha256:4f702ac92e7ac042eddb916e65e0e621751742829932079486457f03984499aa');
+    expect(sql).toContain('"appCount" = 1184');
+    expect(sql).toContain('"totalCount" = 1728');
+    expect(sql).not.toMatch(/\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE)\b/i);
   });
 
   it('contains no destructive operation in the approved migration baseline', () => {
