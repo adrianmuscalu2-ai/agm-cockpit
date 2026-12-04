@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { AndroidActionResolution } from '../src/android-action-layer/android-action.contract';
 import {
   VoiceActionConfirmationGate,
@@ -52,6 +53,15 @@ assert.equal(gate.hasPending(), false);
 gate.prepare({ resolution: dial, marker: 'touch-fallback' });
 assert.equal(gate.consume()?.marker, 'touch-fallback');
 assert.equal(gate.consume(), undefined);
+
+const runtime = readFileSync(new URL('../src/premium-voice-shell/premium-assistant.runtime.ts', import.meta.url), 'utf8');
+const nativeAudio = readFileSync(new URL('../src/native-audio.ts', import.meta.url), 'utf8');
+const nativePlugin = readFileSync(new URL('../android/app/src/main/java/com/agm/cockpit/AgmAudioPlugin.java', import.meta.url), 'utf8');
+assert.match(runtime, /voice-confirmation-result/);
+assert.match(runtime, /await speakRuntimeMessage\(message,'voice-confirmation-result'\)/);
+assert.match(nativeAudio, /speechSynthesis/);
+assert.match(nativeAudio, /BROWSER_TTS_FAILED/);
+assert.match(nativePlugin, /AudioAttributes\.USAGE_ASSISTANT/);
 
 console.log('VOICE COMMAND -> IMMEDIATE VOICE FEEDBACK = PASS');
 console.log('VOICE CONFIRMATION YES/NO = PASS');
