@@ -534,17 +534,9 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          token_body=$(jq -nc --arg id "$client_id" --arg secret "$client_secret" '{grant_type:"client_credentials",client_id:$id,client_secret:$secret}')
-          issued=$(curl --fail --silent --show-error \
-            -X POST https://api.agmcockpit.com/api/v1/auth/m2m/token \
-            -H 'Content-Type: application/json' \
-            --data "$token_body")
-          access_token=$(jq -er '.access_token' <<<"$issued")
-          echo "::add-mask::$access_token"
-          test "$(jq -er '.scope' <<<"$issued")" = 'acp:read'
           failover_status=$(curl --silent --show-error --output /tmp/agm-c4-result.json --write-out '%{http_code}' \
             -X POST https://api.agmcockpit.com/api/v1/auth/deploy/machines/inspector-failover/exercise \
-            -H "Authorization: Bearer $access_token" \
+            -H "Authorization: Bearer $provisioning_token" \
             -H 'Content-Type: application/json')
           echo "C4_FAILOVER_HTTP_STATUS=$failover_status"
           jq -c '{
