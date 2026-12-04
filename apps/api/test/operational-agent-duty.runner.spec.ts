@@ -1,4 +1,8 @@
-import { canonicalLinguisticResourceCounts } from '@agm/shared';
+import {
+  canonicalLinguisticResourceCounts,
+  LINGUISTIC_RESOURCE_CONTRACT_DIGEST,
+  OPERATIONAL_LINGUIST_V1_COMPONENTS,
+} from '@agm/shared';
 import { OperationalAgentDutyRunner } from '../src/authority-control-plane/operational-agent-duty.runner';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
@@ -49,8 +53,8 @@ describe('OperationalAgentDutyRunner linguistic recovery', () => {
       baselineId: 'baseline-v1', componentId: 'premium-linguist-it', language: 'it', operationalState: 'ONLINE',
       authorityScope: 'premium.linguistic.it', mandateId: 'mandate-it', mandateVersion: 1,
       currentEvidenceId: 'evidence-v1', observedAt: new Date('2026-09-19T04:02:30.000Z'), authorityEpoch: 3, sequence: 7,
-      contractVersion: 'agm.linguistic-resource-counts.v1', contractDigest: 'sha256:8c2207d91a261c69af17eca9746867c14c603dcc0edc061d74c88330ceb721b1',
-      catalogDigest: 'sha256:e91e75fd69ab2c000e515fa987364859581f00fe72264a2e8a3205f6cf15caba',
+      contractVersion: 'agm.linguistic-resource-counts.v1', contractDigest: LINGUISTIC_RESOURCE_CONTRACT_DIGEST,
+      catalogDigest: OPERATIONAL_LINGUIST_V1_COMPONENTS.it.catalogDigest,
       appCount: counts.app, operationalCount: counts.operational, carMoverCount: counts.carMover, premiumCount: counts.premium, totalCount: counts.total, errorCount: 0,
       currentEvidence: { publisher: { writerId: 'agm.operational-linguist.workflow-auditor', writerVersion: '1.0.0', buildRevision: 'a'.repeat(40) } },
     };

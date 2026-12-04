@@ -12,7 +12,7 @@ export type LinguisticResourceComponents = Record<LinguisticResourceComponentKey
 export type LinguisticResourceCounts = LinguisticResourceComponents & { total: number };
 
 export const LINGUISTIC_RESOURCE_COMPONENTS: Readonly<LinguisticResourceComponents> = Object.freeze({
-  app: 1182,
+  app: 1184,
   operational: 308,
   carMover: 37,
   premium: 199,
@@ -23,7 +23,7 @@ export const LINGUISTIC_RESOURCE_CONTRACT_CANONICAL = [
   ...LINGUISTIC_RESOURCE_COMPONENT_KEYS.map((key) => `${key}=${LINGUISTIC_RESOURCE_COMPONENTS[key]}`),
 ].join('|');
 
-export const LINGUISTIC_RESOURCE_CONTRACT_DIGEST = 'sha256:8c2207d91a261c69af17eca9746867c14c603dcc0edc061d74c88330ceb721b1';
+export const LINGUISTIC_RESOURCE_CONTRACT_DIGEST = 'sha256:391e3b88b0c6fe156dd0349f6c8bba8dfcd826e645a509d2f7e41da602b0110b';
 
 export function deriveLinguisticResourceTotal(components: LinguisticResourceComponents) {
   return LINGUISTIC_RESOURCE_COMPONENT_KEYS.reduce((total, key) => total + components[key], 0);
