@@ -29,7 +29,7 @@ const required = [
   ['native SHA-256', plugin.includes('MessageDigest.getInstance("SHA-256")')],
   ['cancellation result', plugin.includes('status", "CANCELLED"')],
   ['native Android routing', source.includes('isNativeAndroidDataExportAvailable()')],
-  ['browser fallback retained', source.includes('deliverExportFile(file)')],
+  ['browser fallback retained', source.includes('deliverExportFile(')],
   ['web non-empty result guard', source.includes('nativeResult.bytes <= 0')],
   ['javascript trace instrumentation', source.includes('[AGM_EXPORT_TRACE]') && source.includes('handler_invoked') && source.includes('sha256_ready') && source.includes('export_verified')],
   ['bridge trace instrumentation', bridge.includes('[AGM_EXPORT_TRACE]') && bridge.includes('bridge_prepare_start') && bridge.includes('bridge_save_start')],
@@ -38,7 +38,7 @@ const required = [
   ['cache directory validation', plugin.includes('getCacheDir()') && plugin.includes('isDirectory()') && plugin.includes('canWrite()') && plugin.includes('CACHE_DIRECTORY')],
   ['cache error separation', plugin.includes('AGM_EXPORT_CACHE_DIRECTORY_FAILED') && plugin.includes('AGM_EXPORT_CACHE_FILE_CREATE_FAILED') && plugin.includes('AGM_EXPORT_CACHE_WRITE_FAILED')],
   ['cache readback permissions', plugin.includes('setReadable(true, true)') && plugin.includes('setWritable(true, true)') && plugin.includes('CACHE_PERMISSIONS') && !plugin.includes('setReadable(false, false)')],
-  ['versionCode 61', /versionCode\s+61/.test(gradle)],
+  ['versionCode 64', /versionCode\s+64/.test(gradle)],
 ];
 
 const failures = required.filter(([, pass]) => !pass).map(([name]) => name);

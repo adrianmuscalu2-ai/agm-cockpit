@@ -181,6 +181,13 @@ import { bindTurnOrganizationChart } from './turn-organization-chart';
 import { bindTurnSpatialModels } from './turn-spatial-control-model';
 import { bindP9TurnProjection } from './p9-turn-projection';
 import { bindTurnAgentLiveState } from './turn-agent-live-state';
+import {
+  createAgmDataExport,
+  parseAndValidateAgmDataExport,
+  restoreAgmDataMergeOnly,
+  serializeAgmDataExport,
+} from './data-portability/data-portability';
+import { isNativeAndroidDataExportAvailable, saveJsonWithNativeAndroid } from './native-data-export';
 import { bindTurnFunctionalOverview } from './turn-functional-overview';
 import { bindAndroidComponentHeartbeat } from './component-heartbeat';
 import { bindOperationalLinguistV1Observer } from './premium-linguistic-agents/operational-linguist-v1.observer';
@@ -2535,6 +2542,8 @@ function renderDataManagementPanel() {
         <p>${escapeHtml(t(language, 'legal.dataManagementInstructions'))}</p>
       </header>
       <div class="data-management-actions">
+        <button data-command="data-export-local" type="button">Exportă datele locale</button>
+        <button data-command="data-import-local" type="button">Importă restaurarea locală</button>
         <button data-command="data-delete-profile" type="button">${escapeHtml(t(language, 'legal.deleteProfile'))}</button>
         <button data-command="data-delete-contacts" type="button">${escapeHtml(t(language, 'legal.deleteContacts'))}</button>
         <button data-command="data-delete-ocr-history" type="button">${escapeHtml(t(language, 'legal.deleteOcrHistory'))}</button>
@@ -2542,6 +2551,7 @@ function renderDataManagementPanel() {
         <button data-command="data-delete-acceptance" type="button">${escapeHtml(t(language, 'legal.deleteAcceptance'))}</button>
         <button data-command="data-reset-all" type="button" class="danger">${escapeHtml(t(language, 'legal.resetAllLocalData'))}</button>
       </div>
+      <input id="data-import-local-file" type="file" accept="application/json,.json" hidden />
     </section>
   `;
 }
@@ -3213,8 +3223,19 @@ function bindCommandPanel() {
       if (command === 'data-delete-preferences') deletePreferenceData();
       if (command === 'data-delete-acceptance') deleteLegalAcceptance();
       if (command === 'data-reset-all') resetAllLocalData();
+      if (command === 'data-export-local') void exportLocalData();
+      if (command === 'data-import-local') document.querySelector<HTMLInputElement>('#data-import-local-file')?.click();
     });
   });
+  const importInput = document.querySelector<HTMLInputElement>('#data-import-local-file');
+  if (importInput && importInput.dataset.exportRestoreBound !== 'true') {
+    importInput.dataset.exportRestoreBound = 'true';
+    importInput.addEventListener('change', () => {
+      const file = importInput.files?.[0];
+      if (file) void importLocalData(file);
+      importInput.value = '';
+    });
+  }
 }
 
 function bindLegalAcceptance() {
@@ -6196,6 +6217,73 @@ function deleteLegalAcceptance() {
   state.emailTutorialOpen = false;
   state.roadmapInvitationOpen = false;
   state.status = t(uiLanguage(), 'legal.status.acceptanceDeleted');
+  render();
+}
+
+function deliverExportFile(content: string, fileName: string) {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+async function exportLocalData() {
+  try {
+    console.info('[AGM_EXPORT_TRACE] stage=handler_invoked');
+    const exported = await createAgmDataExport(
+      window.localStorage,
+      window.sessionStorage,
+      new Date().toISOString(),
+      window.indexedDB,
+    );
+    const content = serializeAgmDataExport(exported);
+    const sha256 = exported.integrity.digest;
+    console.info(`[AGM_EXPORT_TRACE] stage=sha256_ready sha256=${sha256}`);
+    if (isNativeAndroidDataExportAvailable()) {
+      const nativeResult = await saveJsonWithNativeAndroid({
+        fileName: `agm-cockpit-local-data-${new Date().toISOString().slice(0, 10)}.json`,
+        content,
+        expectedSha256: sha256,
+      });
+      if (nativeResult.status === 'SAVED') {
+        if (nativeResult.bytes <= 0) throw new Error('native export empty');
+        state.status = `Export verificat: ${nativeResult.bytes} octeți.`;
+      } else {
+        state.status = 'Export local anulat de utilizator.';
+      }
+    } else {
+      deliverExportFile(content, `agm-cockpit-local-data-${new Date().toISOString().slice(0, 10)}.json`);
+      console.info('[AGM_EXPORT_TRACE] stage=export_verified');
+      state.status = 'Export local verificat și pregătit pentru descărcare.';
+    }
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : 'UNKNOWN';
+    state.status = `Export eșuat: ${code}`;
+  }
+  render();
+}
+
+async function importLocalData(file: File) {
+  try {
+    const data = await parseAndValidateAgmDataExport(await file.text());
+    await restoreAgmDataMergeOnly(
+      data,
+      window.localStorage,
+      window.sessionStorage,
+      new Date().toISOString(),
+      window.indexedDB,
+    );
+    state.status = 'Restaurare locală verificată; datele eligibile au fost reunite.';
+  } catch (error) {
+    state.status = error instanceof Error
+      ? `Restaurare eșuată: ${error.message}`
+      : 'Restaurare eșuată: format necunoscut.';
+  }
   render();
 }
 

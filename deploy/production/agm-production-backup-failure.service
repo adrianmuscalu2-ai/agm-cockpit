@@ -1,0 +1,6 @@
+[Unit]
+Description=AGM production backup failure alert
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'printf "AGM_BACKUP status=failed; immediate verification required\n" | systemd-cat -t AGM-BACKUP -p warning'

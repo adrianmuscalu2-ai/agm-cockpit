@@ -2,6 +2,7 @@
 Description=AGM production PostgreSQL logical backup
 Requires=docker.service
 After=docker.service
+OnFailure=agm-production-backup-failure.service
 ConditionPathExists=/opt/agm/production/compose.production.yml
 ConditionPathExists=/opt/agm/production/secrets/agm-production.env
 
