@@ -546,6 +546,13 @@ jobs:
             -X POST https://api.agmcockpit.com/api/v1/auth/deploy/machines/inspector-failover/exercise \
             -H "Authorization: Bearer $access_token" \
             -H 'Content-Type: application/json')
+          echo "C4_FAILOVER_HTTP_STATUS=$failover_status"
+          jq -c '{
+            contractVersion:.data.contractVersion,
+            inspector:.data.inspector,
+            incidents:.data.incidents,
+            verdict:.data.verdict
+          }' /tmp/agm-c4-result.json 2>/dev/null || jq -c '{message:.message,error:.error}' /tmp/agm-c4-result.json 2>/dev/null || true
           test "$failover_status" = '200' -o "$failover_status" = '201'
           jq -e '
             .data
