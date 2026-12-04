@@ -345,7 +345,7 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
             Log.w(TAG, "Could not apply the AGM baseline TTS speech rate");
         }
         AudioAttributes speechAttributes = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build();
         textToSpeech.setAudioAttributes(speechAttributes);

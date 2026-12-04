@@ -73,14 +73,38 @@ const NativeAudio: NativeAudioPlugin = {
     const decision = await routeDeviceOperation({ operation: 'TTS', sensitivity: 'USER_TEXT' });
     if (decision.authority !== 'LOCAL_DEVICE') throw new Error('TEXT_TO_SPEECH_UNAVAILABLE');
     const startedAt = performance.now();
+    const normalizedText = normalizeSpeechText(options.text, options.language);
     try {
-      await nativeAudioBridge.speak({ ...options, text: normalizeSpeechText(options.text, options.language) });
+      await nativeAudioBridge.speak({ ...options, text: normalizedText });
       recordRoutingMetric({
         operation: 'TTS', authority: decision.authority, executionMode: decision.executionMode,
         decisionLatencyMs: decision.decisionLatencyMs, executionLatencyMs: performance.now() - startedAt,
         success: true, atEpochMs: Date.now(),
       });
     } catch (error) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const finish = (failure?: unknown) => {
+            if (settled) return;
+            settled = true;
+            if (failure) reject(failure);
+            else resolve();
+          };
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(normalizedText);
+          utterance.lang = options.language;
+          utterance.onend = () => finish();
+          utterance.onerror = event => finish(new Error(`BROWSER_TTS_FAILED:${event.error}`));
+          window.speechSynthesis.speak(utterance);
+        });
+        recordRoutingMetric({
+          operation: 'TTS', authority: decision.authority, executionMode: decision.executionMode,
+          decisionLatencyMs: decision.decisionLatencyMs, executionLatencyMs: performance.now() - startedAt,
+          success: true, fallbackUsed: true, atEpochMs: Date.now(),
+        });
+        return;
+      }
       recordRoutingMetric({
         operation: 'TTS', authority: decision.authority, executionMode: decision.executionMode,
         decisionLatencyMs: decision.decisionLatencyMs, executionLatencyMs: performance.now() - startedAt,
