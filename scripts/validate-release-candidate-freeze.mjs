@@ -130,12 +130,12 @@ if (adb && existsSync(adb)) {
   }
 }
 const androidDeviceRequired = process.env.AGM_RELEASE_REQUIRE_ANDROID_DEVICE === '1';
-check('android-current-physical-device', !androidDeviceRequired || (physicalDevices.length === 1 && installedVersion === '1.9.2'), {
+check('android-current-physical-device', !androidDeviceRequired || (physicalDevices.length === 1 && installedVersion === '2.0.0'), {
   requiredForRelease: androidDeviceRequired,
   adbPresent: Boolean(adb && existsSync(adb)),
   authorizedPhysicalDevices: physicalDevices.length,
   installedVersion,
-  expectedVersion: '1.9.2',
+  expectedVersion: '2.0.0',
 });
 
 const websiteLanguage = readFileSync(resolve(root, 'agmcockpit-website/src/data/language-capability.ts'), 'utf8');
