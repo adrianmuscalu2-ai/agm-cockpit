@@ -13,14 +13,14 @@ const manifest = readFileSync(
 );
 
 assert.ok(activity.includes('extends BridgeActivity'));
-for (const plugin of ['AgmAudioPlugin', 'AgmEmailPlugin', 'AgmDiagnosticsPlugin', 'AgmCapabilityPlugin']) {
+for (const plugin of ['AgmAudioPlugin', 'AgmEmailPlugin', 'AgmDiagnosticsPlugin', 'AgmCapabilityPlugin', 'AgmDataExportPlugin']) {
   assert.ok(activity.includes(`registerPlugin(${plugin}.class)`), `Missing native plugin: ${plugin}`);
 }
 
 assert.ok(gradle.includes('namespace = "com.agm.cockpit"'));
 assert.ok(gradle.includes('applicationId "com.agm.cockpit"'));
-assert.ok(gradle.includes('versionCode 63'));
-assert.ok(gradle.includes('versionName "1.9.2"'));
+assert.ok(gradle.includes('versionCode 64'));
+assert.ok(gradle.includes('versionName "2.0.0"'));
 assert.ok(gradle.includes('usesCleartextTraffic: "false"'));
 assert.ok(gradle.includes('usesCleartextTraffic: "true"'));
 
