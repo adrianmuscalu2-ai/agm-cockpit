@@ -6,12 +6,12 @@
     "1.2.6",
     "1.2.9"
   ],
-  "appVersionLabel": "A.G.M. Cockpit 1.9.2",
+  "appVersionLabel": "A.G.M. Cockpit 2.0.0",
   "browserApplicationAvailability": "not-open",
   "apiUrl": "https://api.agmcockpit.com/api/v1",
-  "androidDownloadPath": "https://github.com/adrianmuscalu2-ai/agm-cockpit/releases/download/v1.9.2/AGM-Cockpit-Android-1.9.2.apk",
+  "androidDownloadPath": "https://github.com/adrianmuscalu2-ai/agm-cockpit/releases/download/v2.0.0/AGM-Cockpit-Android-2.0.0-code64.apk",
   "accessPremiumCandidate": "f448a16",
-  "currentDevelopmentVersion": "1.9.2",
+  "currentDevelopmentVersion": "2.0.0",
   "publicReleaseStatus": "not-open",
   "websiteStatus": "local-only"
 }
