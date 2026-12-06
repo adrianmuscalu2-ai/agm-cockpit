@@ -33,6 +33,14 @@ Abia apoi versiunea se arhivează sau se publică.
 
 ### Production publication gate (current)
 
+The deployment rollback restores services and configuration. Database
+restoration follows its own DSAR controls. The release report records backup
+integrity, deployment health, and authority certification for their respective
+scopes. Independent recovery and console rescue require separate evidence and
+remain unverified when only the same-host dump and checksum are available.
+Android installation and device data continuity follow the Android lifecycle
+and its applicable controls.
+
 - [ ] Working tree is clean; release HEAD and change inventory are recorded.
 - [ ] `pnpm --filter @agm/api lint` passes without disabled rules.
 - [ ] API tests/build and Web build pass for the same commit.
@@ -132,6 +140,12 @@ Abia apoi versiunea se arhivează sau se publică.
 - [ ] Camera funcționează pe telefon.
 - [ ] Microfonul funcționează pe telefon.
 - [ ] Redarea vocală funcționează pe telefon.
+  OWNER a confirmat redarea prin difuzor în aplicația deja instalată; această
+  observație nu validează automat un build candidat diferit.
+- Bluetooth Android: **PASS raportat de OWNER** la 2026-12-06 21:35 +01:00,
+  înlocuind starea PENDING OWNER TEST. Mesajul nu precizează buildul sau
+  scenariile testate; nu se atribuie automat acest rezultat unui alt build.
+  Celelalte criterii obligatorii de lansare rămân separate.
 - [ ] Nu există overflow orizontal.
 - [ ] Butoanele sunt ușor de apăsat.
 

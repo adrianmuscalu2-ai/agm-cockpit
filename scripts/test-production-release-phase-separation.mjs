@@ -30,8 +30,9 @@ assert.match(maintenance, /github\.event_name == 'schedule' \|\| inputs\.credent
 assert.match(maintenance, /test \"\$deployed\" = \"\$GITHUB_SHA\"/);
 assert.doesNotMatch(maintenance, /docker compose|build-push-action|systemctl restart|workflow_dispatch/);
 assert.match(job('verify'), /github\.event_name != 'schedule' && !inputs\.credential_maintenance_only/);
-assert.match(job('publish'), /needs: verify/);
-assert.match(job('publish-web'), /needs: verify/);
+assert.match(job('publish'), /needs: verify\b/);
+assert.match(job('publish-web'), /needs: verify\b/);
+assert.doesNotMatch(workflow, /recovery-release-gate/);
 
 const deploy = job('deploy');
 const deploymentHealth = job('deployment-health');
@@ -63,7 +64,9 @@ assert.match(certification, /id-token: write/);
 assert.match(certification, /AGM_API_ORIGIN: https:\/\/api\.agmcockpit\.com/);
 assert.match(certification, /publish:operational-linguists-v1:activate/);
 assert.doesNotMatch(certification, /PRODUCTION_TURN_ADMIN_PIN/);
-assert.match(certification, /CERTIFICATION=PASS/);
+assert.match(certification, /AUTHORITY_CERTIFICATION=PASS/);
+assert.match(certification, /PRODUCTION_PREFLIGHT=ATTENTION RECOVERY_EVIDENCE=UNPROVEN'\n\s+AGM_REMOTE_PREFLIGHT/);
+assert.doesNotMatch(certification, /PRODUCTION_PREFLIGHT=READY/);
 assert.match(certification, /name: Persist Production agent runtime evidence\n\s+if: always\(\)/);
 
 assert.match(browser, /needs: \[deployment-health, post-deploy-certification\]/);
@@ -76,7 +79,8 @@ ordered(browser, [
   'Report complete post-deploy certification truth',
 ]);
 assert.match(browser, /CERTIFICATION_JOB: \$\{\{ needs\.post-deploy-certification\.result \}\}/);
-assert.match(browser, /FINAL_PRODUCTION_PASS=PASS/);
+assert.match(browser, /PRODUCTION_AUTHORITY_AND_BROWSER=PASS/);
+assert.doesNotMatch(browser, /FINAL_PRODUCTION_PASS=PASS/);
 
 console.log(JSON.stringify({
   status: 'PASS',

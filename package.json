@@ -2,6 +2,9 @@
   "name": "agm",
   "version": "2.0.0",
   "private": true,
+  "engines": {
+    "node": ">=24.23.0 <25"
+  },
   "description": "AGM AI-assisted vehicle transport management system",
   "scripts": {
     "build": "pnpm --filter @agm/api build",

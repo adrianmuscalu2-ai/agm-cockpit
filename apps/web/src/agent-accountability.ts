@@ -246,7 +246,13 @@ export function dutyState(receipt: DutyExecutionReceipt | undefined, now = new D
   if (detectRoleDrift(receipt).length) return 'ROLE DRIFT';
   if (receipt.result === 'FAIL') return 'FAILED';
   const contract = roleContractFor(receipt.agentId);
-  if (!contract || receipt.freshness !== 'CURRENT' || now.getTime() - Date.parse(receipt.completedAt) > contract.freshnessMs) return 'UNKNOWN / NO CURRENT EVIDENCE';
+  const startedAt = Date.parse(receipt.startedAt);
+  const completedAt = Date.parse(receipt.completedAt);
+  const currentTime = now.getTime();
+  if (!contract || receipt.freshness !== 'CURRENT' || !Number.isFinite(currentTime) ||
+      startedAt > completedAt || completedAt > currentTime || currentTime - completedAt > contract.freshnessMs) {
+    return 'UNKNOWN / NO CURRENT EVIDENCE';
+  }
   return receipt.result === 'PASS' ? 'DUTY VERIFIED' : 'UNKNOWN / NO CURRENT EVIDENCE';
 }
 
@@ -284,9 +290,15 @@ export function recordDutyReceipt(receipt: DutyExecutionReceipt, storage?: Stora
   return normalized;
 }
 
-export function latestDutyReceipt(agentId: string, storage?: Storage) {
+export function latestDutyReceipt(agentId: string, storage?: Storage, now = new Date()) {
   const canonicalId = canonicalAgentId(agentId);
-  return readDutyReceipts(storage).filter((receipt) => receipt.agentId === canonicalId).sort((a, b) => b.completedAt.localeCompare(a.completedAt))[0];
+  const receipts = readDutyReceipts(storage).filter((receipt) => receipt.agentId === canonicalId);
+  const eligible = receipts.filter((receipt) => receipt.result === 'FAIL' || (
+    Date.parse(receipt.startedAt) <= Date.parse(receipt.completedAt) &&
+    Date.parse(receipt.completedAt) <= now.getTime()
+  ));
+  return (eligible.length ? eligible : receipts)
+    .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))[0];
 }
 
 export function recordMonitoringDuty(source: OperationService, snapshot: OperationSnapshot, storage?: Storage) {

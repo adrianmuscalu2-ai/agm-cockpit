@@ -56,6 +56,7 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
     private boolean ownsAudioFocus;
+    private AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
     private PluginCall pendingSpeechCall;
     private String pendingSpeechText;
     private String pendingSpeechLanguage;
@@ -349,7 +350,10 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build();
         textToSpeech.setAudioAttributes(speechAttributes);
-        requestSpeechAudioFocus(speechAttributes);
+        if (!requestSpeechAudioFocus(speechAttributes)) {
+            rejectPendingSpeech("Android speech audio focus was not granted", "TTS_AUDIO_FOCUS_DENIED");
+            return;
+        }
         Bundle speechParameters = new Bundle();
         speechParameters.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
         int result = textToSpeech.speak(pendingSpeechText, TextToSpeech.QUEUE_FLUSH, speechParameters, activeUtteranceId);
@@ -358,35 +362,51 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
         }
     }
 
-    private void requestSpeechAudioFocus(AudioAttributes speechAttributes) {
+    private boolean requestSpeechAudioFocus(AudioAttributes speechAttributes) {
         audioManager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
-        if (audioManager == null) return;
+        if (audioManager == null) return false;
+        long focusGeneration = activeSpeechGeneration;
+        audioFocusChangeListener = focusChange -> {
+            Log.i(TAG, "TTS audio focus=" + focusChange);
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                endpointHandler.post(() -> {
+                    if (focusGeneration != activeSpeechGeneration || pendingSpeechCall == null) return;
+                    if (textToSpeech != null) textToSpeech.stop();
+                    rejectPendingSpeech("Android speech audio focus was lost", "TTS_AUDIO_FOCUS_LOST");
+                });
+            }
+        };
         int result;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(speechAttributes)
-                .setOnAudioFocusChangeListener(focusChange -> Log.i(TAG, "TTS audio focus=" + focusChange))
+                .setOnAudioFocusChangeListener(audioFocusChangeListener, endpointHandler)
                 .setWillPauseWhenDucked(false)
                 .build();
             result = audioManager.requestAudioFocus(audioFocusRequest);
         } else {
             result = audioManager.requestAudioFocus(
-                focusChange -> Log.i(TAG, "TTS audio focus=" + focusChange),
+                audioFocusChangeListener,
                 AudioManager.STREAM_MUSIC,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             );
         }
         ownsAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         Log.i(TAG, "TTS audio focus granted=" + ownsAudioFocus);
+        return ownsAudioFocus;
     }
 
     private void abandonSpeechAudioFocus() {
         if (!ownsAudioFocus || audioManager == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
             audioManager.abandonAudioFocusRequest(audioFocusRequest);
+        } else if (audioFocusChangeListener != null) {
+            audioManager.abandonAudioFocus(audioFocusChangeListener);
         }
         ownsAudioFocus = false;
         audioFocusRequest = null;
+        audioFocusChangeListener = null;
     }
 
     private void selectPreferredVoice(Locale locale) {
@@ -456,10 +476,13 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
             lastAudioStoppedAt = stoppedAt;
         }
         Log.i(TAG, "TTS stop requested; reason=" + reason + "; turnId=" + stoppedTurnId + "; utteranceId=" + stoppedUtteranceId + "; stoppedGeneration=" + stoppedGeneration + "; stopResult=" + stopResult);
-        // The bridge promise is settled immediately after the native engine
-        // accepts the flush. Actual engine completion is recorded separately
-        // by UtteranceProgressListener.onStop; it is no longer inferred here.
-        resolvePendingSpeech();
+        // A stopped utterance must not be reported as completed, including
+        // when interruption originates from native recognition.
+        if (pendingSpeechCall != null) {
+            rejectPendingSpeech("Android speech was cancelled", "TTS_CANCELLED");
+        } else {
+            resolvePendingSpeech();
+        }
         JSObject receipt = new JSObject();
         if (stoppedTurnId != null) receipt.put("stoppedTurnId", stoppedTurnId);
         receipt.put("stoppedAtElapsedRealtimeMs", stoppedAt);
@@ -614,12 +637,23 @@ public class AgmAudioPlugin extends Plugin implements RecognitionListener, TextT
     }
 
     void stopLockedSessionAudio() {
-        stopSpeakingImmediately();
+        if (pendingSpeechCall != null) {
+            rejectPendingSpeech("Locked assistant session ended", "SESSION_ENDED");
+            if (textToSpeech != null) textToSpeech.stop();
+        } else {
+            stopSpeakingImmediately();
+        }
         rejectListening("Locked assistant session ended", "SESSION_ENDED");
     }
 
     @Override protected void handleOnDestroy() {
         ttsEngineGeneration++;
+        if (pendingSpeechCall != null) {
+            rejectPendingSpeech("Audio plugin was destroyed before speech completed", "TTS_LIFECYCLE_INTERRUPTED");
+        }
+        if (listeningCall != null) {
+            rejectListening("Audio plugin was destroyed before recognition completed", "SPEECH_LIFECYCLE_INTERRUPTED");
+        }
         destroyRecognizer();
         abandonSpeechAudioFocus();
         if (textToSpeech != null) { textToSpeech.stop(); textToSpeech.shutdown(); textToSpeech = null; }

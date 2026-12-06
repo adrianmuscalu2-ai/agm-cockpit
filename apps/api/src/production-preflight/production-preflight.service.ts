@@ -50,7 +50,16 @@ export class ProductionPreflightService {
         .map((item) => `${item.id}:${item.status}`)
         .join(', ');
       const checkedAt = now.toISOString();
-      const liveChecks = checks.map((check) => check.id === 'production-api'
+      const liveChecks = checks.map((check) => check.id === 'recovery-procedure' || check.id === 'console-rescue'
+        ? {
+          ...check,
+          status: check.status === 'FAIL' ? 'FAIL' : 'NOT CONFIGURED',
+          checkedAt,
+          safeDetail: check.id === 'recovery-procedure'
+            ? 'Independent DSAR-safe restore and phone recovery are not verified by this report.'
+            : 'A same-host dump and checksum do not prove console rescue or database rollback.',
+        }
+        : check.id === 'production-api'
         ? { ...check, status: databaseAvailable ? check.status : 'FAIL', checkedAt, safeDetail: databaseAvailable ? 'API process and PostgreSQL dependency are currently available.' : 'API process is running, but PostgreSQL dependency is unavailable.' }
         : check.id === 'guardian-telemetry'
           ? {

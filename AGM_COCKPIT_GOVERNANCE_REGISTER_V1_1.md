@@ -19,6 +19,35 @@ gates, HOLD, mandatory roles, implementation authority or Owner approval
 requirements. The AGM Organizational Contract v1 remains `FINAL CANDIDATE /
 PROPOSED / NOT ACTIVE`.
 
+### Owner-approved architecture and governance direction — 2026-12-06
+
+This direction applies across AGM departments and is recorded here in the local
+candidate; this entry alone does not demonstrate deployment or independent
+certification.
+
+- Preserve legitimate Owner access, administration and independent recovery
+  alongside necessary security, backup and recovery protections. Verify actual
+  authenticated and authorized access separately from service health or the
+  existence of a technical role.
+- Reuse existing identities, keys and mechanisms by default. Do not replace,
+  revoke or destroy existing keys, or generate a new recovery key, without
+  appropriate explicit Owner authorization.
+- Document fundamental architecture or governance changes, including their
+  technical justification, impact and alternatives, and obtain explicit Owner
+  approval. Do not impose new permanent Owner obligations without that analysis
+  and approval. Do not request approval again for actions already authorized.
+- Reduce redundant restrictions and repetitive manual intervention without
+  unilaterally removing existing protections. Technical recovery and other
+  authorized work continue within the mandate while independent blockers are
+  addressed.
+- Preserve attributable evidence and handoff continuity. A scoped validation
+  does not establish a global release or recovery PASS; repeat prior checks
+  only when relevant changes or invalid evidence affect their validity.
+
+This direction does not itself approve a new architecture, new Owner obligation,
+production release, or activation of a candidate contract. Section 10 continues
+to govern Owner approval and recovery.
+
 ## 2. Continuity and gate coverage
 
 - `PASS / CLOSED` remains protected for the validated contract and artifact.

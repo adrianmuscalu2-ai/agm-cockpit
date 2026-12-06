@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS build
+FROM node:24.23.0-bookworm-slim AS build
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -33,7 +33,7 @@ RUN pnpm --filter @agm/library-control-plane build
 RUN pnpm --filter @agm/copilot-control-plane build
 RUN pnpm --filter @agm/api build
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:24.23.0-bookworm-slim AS runtime
 
 ARG AGM_BUILD_SHA=unknown
 ARG AGM_BUILD_ID=local

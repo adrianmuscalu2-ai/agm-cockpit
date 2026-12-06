@@ -4,6 +4,7 @@ import { basicLanguageCodes } from '../src/language-registry';
 import { renderPremiumAssistantView } from '../src/premium-voice-shell/premium-assistant.view';
 import { premiumAssistantUiMessages } from '../src/premium-voice-shell/premium-assistant-ui.i18n';
 import { withAgmaAssistantName } from '../src/premium-voice-shell/assistant-identity';
+import { restoreSpeechMetadata, validLanguageSegments, type LanguageContext, type LanguageSegment } from '../src/i18n/language-context';
 
 for(const language of basicLanguageCodes){
   const messages=withAgmaAssistantName(premiumAssistantUiMessages[language]);
@@ -41,7 +42,21 @@ assert.match(runtime,/async function interruptAndListen\(\)\{const lease=await p
 assert.match(runtime,/\['LISTENING','SPEECH_DETECTED','TRANSCRIBING','UNDERSTANDING','PREPARING','SPEAKING'\]\.includes\(session\.state\(\)\)/);
 assert.match(runtime,/transcript\.addEventListener\('input',\(\)=>void interruptForNewQuestion\(\)\)/, 'Typing a new question must interrupt the old request or playback');
 assert.match(runtime,/session\.markEngineResponse\(result\.timing\)/, 'Premium latency telemetry must separate server and network response time');
-assert.match(runtime,/let spoken=true;if\(!privateGmail\)\{session.transition\('PREPARING'\);session.markTtsRequest\(\);renderLatency\(session.snapshot\(\)\);spoken=result.speechUnavailable\?\(status.textContent=m.playbackError,false\):await speakSegments/, 'Only ordinary answers flow to platform TTS');
+assert.match(runtime,/if\(languageContext\.documentTargetLanguage&&!result\.languageSegments\)result\.speechUnavailable=true/, 'Missing document segmentation must block speech');
+assert.match(runtime,/if\(result\.languageSegments&&!validLanguageSegments\(result\.languageSegments,groundedText,languageContext\)\)\{delete result\.languageSegments;result\.speechUnavailable=true;\}/, 'Invalid grounded segments must block speech');
+assert.match(runtime,/spoken=result\.speechUnavailable\?\(showPlaybackNotice\(\),false\):await speakSegments/, 'Unavailable speech must never reach TTS');
+assert.match(runtime,/async function replayAnswer\(\)\{if\(!answerText\)return;if\(answerSpeechUnavailable\)\{showPlaybackNotice\(\);return;\}/, 'Unavailable history must not be replayed');
+assert.match(runtime,/answerSpeechUnavailable=last\.speechUnavailable===true\|\|\(!last\.language&&!last\.segments\)/, 'Replay must respect restored speech metadata');
+const speechContext:LanguageContext={version:1,uiLanguage:'ro',conversationLanguage:'ro',documentLanguage:'und',documentTargetLanguage:'en',interlocutorLanguage:'und',operationalLanguage:'ro'};
+const speechSegments:LanguageSegment[]=[{role:'explanation',language:'ro',text:'Explicație'},{role:'document',language:'en',text:'Document'}];
+const speechText='Explicație\n\nDocument';
+assert.equal(validLanguageSegments(speechSegments,speechText,speechContext),true);
+assert.equal(validLanguageSegments([{...speechSegments[0]},{...speechSegments[1],language:'ro'}],speechText,speechContext),false);
+assert.equal(validLanguageSegments(speechSegments,'Other text',speechContext),false);
+assert.equal(restoreSpeechMetadata({text:speechText,language:'ro',segments:speechSegments,languageContext:speechContext}).speechUnavailable,false);
+assert.equal(restoreSpeechMetadata({text:speechText,language:'ro',segments:speechSegments,languageContext:speechContext,speechUnavailable:true}).speechUnavailable,true);
+assert.equal(restoreSpeechMetadata({text:speechText,language:'ro',segments:[{...speechSegments[1],language:'ro'}],languageContext:speechContext}).speechUnavailable,true);
+assert.equal(restoreSpeechMetadata({text:speechText}).speechUnavailable,true);
 assert.match(runtime,/speakRuntimeMessage\(prompt,'reply-draft-preview'\)/, 'TTS for draft confirmation must exclude the draft');
 assert.match(runtime,/const speechLanguage=explicitLanguage/, 'TTS must select the language of the spoken answer instead of forcing the UI language');
 assert.match(runtime,/const speechText=normalizeSpeechText\(assistantTextForSpeech\(text\),speechLanguage\)/, 'Visible answer and assistant-name pronunciation text must remain separate');
@@ -65,7 +80,8 @@ assert.match(runtime,/session\.off\(\);toggle\.setAttribute\('aria-pressed','fal
 assert.doesNotMatch(runtime,/transcriptionError;await new Promise\(resolve=>setTimeout\(resolve,700\)\)/, 'STT errors must not relaunch recognition automatically');
 const nativeAudio=readFileSync(new URL('../android/app/src/main/java/com/agm/cockpit/AgmAudioPlugin.java',import.meta.url),'utf8');
 const nativeAudioRuntime=readFileSync(new URL('../src/native-audio.ts',import.meta.url),'utf8');
-assert.match(nativeAudioRuntime,/nativeAudioBridge\.speak\(\{ \.\.\.options, text: normalizeSpeechText\(options\.text, options\.language\) \}\)/, 'Every native Android TTS entry point must normalize semantic speech');
+assert.match(nativeAudioRuntime,/const normalizedText = normalizeSpeechText\(options\.text, options\.language\)/, 'Every native Android TTS entry point must normalize semantic speech');
+assert.match(nativeAudioRuntime,/nativeAudioBridge\.speak\(\{ \.\.\.options, text: normalizedText \}\)/, 'Native playback must use the normalized text');
 assert.match(nativeAudio,/public void stopSpeaking[\s\S]*stopSpeakingImmediately\(\)/, 'Interrupted Android playback must use the immediate native queue flush path');
 assert.match(nativeAudio,/onBeginningOfSpeech\(\)[\s\S]*stopSpeakingImmediately\(\)/, 'Native speech detection must defensively stop stale playback');
 assert.match(nativeAudio,/oldAudioStopLatencyMs/, 'Native barge-in must expose the measured audio-stop latency');

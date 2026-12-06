@@ -31,6 +31,7 @@ export async function applyRestoreSuppressions(prisma: PrismaClient, env: Record
   const appliedAuthorizations = new Set(applied.map(authorization));
   if (records.some((record) => !appliedAuthorizations.has(authorization(record))))
     throw new Error('RESTORE_SUPPRESSION_ACTION_NOT_APPLIED');
+  assertArchiveRestoreCoverage();
   const actions = effectiveActions(applied);
   const snapshotPath = env.GMAIL_REPLAY_SUPPRESSION_SNAPSHOT_PATH;
   if (!snapshotPath) throw new Error('GMAIL_REPLAY_SNAPSHOT_REQUIRED');
@@ -44,6 +45,11 @@ export async function applyRestoreSuppressions(prisma: PrismaClient, env: Record
     await assertNoSuppressedGmailPayload(tx, key);
     return proof;
   }, { isolationLevel: 'Serializable', timeout: 60_000 });
+}
+
+function assertArchiveRestoreCoverage(): void {
+  // Neither the account ledger nor the Gmail snapshot covers individual archive deletions.
+  throw new Error('RESTORE_ARCHIVE_TOMBSTONE_COVERAGE_UNVERIFIED');
 }
 
 const isErasure = (action: SuppressionAction) => action === 'DELETE' || action === 'ANONYMIZE';

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { AndroidActionResolution } from '../src/android-action-layer/android-action.contract';
+import { awaitSpeechPlayback, speechPlaybackTimeoutMs } from '../src/speech-playback-watchdog';
 import {
   VoiceActionConfirmationGate,
   classifyVoiceConfirmation,
@@ -54,14 +55,41 @@ gate.prepare({ resolution: dial, marker: 'touch-fallback' });
 assert.equal(gate.consume()?.marker, 'touch-fallback');
 assert.equal(gate.consume(), undefined);
 
+let nativePlaybackStopped = false;
+await assert.rejects(
+  awaitSpeechPlayback(new Promise<void>(() => undefined), 1, async () => { nativePlaybackStopped = true; }),
+  /TTS_PLAYBACK_TIMEOUT/,
+);
+assert.equal(nativePlaybackStopped, true);
+assert.equal(speechPlaybackTimeoutMs(''), 12_000);
+assert.equal(speechPlaybackTimeoutMs('a'.repeat(1_000)), 80_000);
+assert.equal(speechPlaybackTimeoutMs('a'.repeat(1_000_000)), 70_010_000);
+assert.equal(await awaitSpeechPlayback(Promise.resolve('played'), 1_000, async () => undefined), 'played');
+await assert.rejects(
+  awaitSpeechPlayback(new Promise<void>(() => undefined), 1, async () => { throw new Error('stop failed'); }),
+  /TTS_PLAYBACK_CANCEL_UNCONFIRMED/,
+);
+
 const runtime = readFileSync(new URL('../src/premium-voice-shell/premium-assistant.runtime.ts', import.meta.url), 'utf8');
 const nativeAudio = readFileSync(new URL('../src/native-audio.ts', import.meta.url), 'utf8');
 const nativePlugin = readFileSync(new URL('../android/app/src/main/java/com/agm/cockpit/AgmAudioPlugin.java', import.meta.url), 'utf8');
 assert.match(runtime, /voice-confirmation-result/);
-assert.match(runtime, /await speakRuntimeMessage\(message,'voice-confirmation-result'\)/);
+assert.match(runtime, /speakRuntimeMessage\(message,'voice-confirmation-result'\)/);
+assert.match(runtime, /speakRuntimeMessage\(message,'voice-command-result'\)/);
+assert.match(runtime, /await speakRuntimeMessage\(message,'voice-command-clarification'\)/);
+assert.match(runtime, /speakRuntimeMessage\(feedback,'gmail-action-result'\)/);
 assert.match(nativeAudio, /speechSynthesis/);
 assert.match(nativeAudio, /BROWSER_TTS_FAILED/);
+assert.match(nativeAudio, /awaitSpeechPlayback/);
+assert.match(nativeAudio, /ttsCommandGeneration/);
+assert.match(nativeAudio, /'SESSION_ENDED'/);
+assert.match(nativeAudio, /'WAKE_MICROPHONE_BUSY'/);
 assert.match(nativePlugin, /AudioAttributes\.USAGE_ASSISTANT/);
+assert.match(nativePlugin, /if \(!requestSpeechAudioFocus\(speechAttributes\)\)/);
+assert.match(nativePlugin, /TTS_AUDIO_FOCUS_LOST/);
+assert.match(nativePlugin, /TTS_LIFECYCLE_INTERRUPTED/);
+assert.match(nativePlugin, /SPEECH_LIFECYCLE_INTERRUPTED/);
+assert.doesNotMatch(nativePlugin, /AudioAttributes\.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE/);
 
 console.log('VOICE COMMAND -> IMMEDIATE VOICE FEEDBACK = PASS');
 console.log('VOICE CONFIRMATION YES/NO = PASS');

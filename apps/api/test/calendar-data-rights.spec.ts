@@ -2,9 +2,9 @@ import { Prisma } from '@prisma/client';
 import { DataRightsService } from '../src/data-rights/data-rights.service';
 import { applyRestoreSuppressions, scrubSubjectArchive } from '../src/data-rights/restore-suppression.service';
 import { readVerifiedLedger, subjectPseudonym } from '../src/data-rights/suppression-ledger';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 jest.mock('../src/data-rights/suppression-ledger', () => ({
   ...jest.requireActual('../src/data-rights/suppression-ledger'), readVerifiedLedger: jest.fn(),
@@ -78,18 +78,49 @@ describe('personal calendar archive data rights', () => {
     expect(db.agmSharedArchiveRecord.updateMany).not.toHaveBeenCalled();
   });
 
-  it('replays archive erasure after restore rather than resurrecting a calendar', async () => {
+  it.each(['DELETE', 'RESTRICT'])('blocks restore without archive tombstone coverage even with a valid %s action', async (action) => {
     const db = fixture(); const key = Buffer.alloc(32, 7);
-    const dir = await mkdtemp(join(tmpdir(), 'agma-calendar-restore-'));
-    const snapshotPath = join(dir, 'synthetic-snapshot.json'); await writeFile(snapshotPath, '{}');
     (readVerifiedLedger as jest.Mock).mockResolvedValue([{
       sequence: 1, eventId: 'fixture-event', subjectPseudonym: subjectPseudonym(ctx.companyId, ctx.userId, key),
-      action: 'DELETE', status: 'APPLIED', effectiveAt: '2026-11-30T10:00:00Z', applicationEvidence: 'fixture',
+      action, status: 'APPLIED', effectiveAt: '2026-11-30T10:00:00Z', applicationEvidence: 'fixture',
     }]);
     await expect(applyRestoreSuppressions(db, {
-      DSAR_SUPPRESSION_LEDGER_PATH: join(dir, 'synthetic-ledger.jsonl'), DSAR_SUPPRESSION_LEDGER_KEY: key.toString('base64'),
-      GMAIL_REPLAY_SUPPRESSION_SNAPSHOT_PATH: snapshotPath,
-    })).resolves.toMatchObject({ status: 'PASS' });
-    expect(db.agmSharedArchiveRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ deletedAt: new Date('2026-11-30T10:00:00Z'), payload: Prisma.JsonNull }) }));
+      DSAR_SUPPRESSION_LEDGER_PATH: 'synthetic-ledger.jsonl', DSAR_SUPPRESSION_LEDGER_KEY: key.toString('base64'),
+      GMAIL_REPLAY_SUPPRESSION_SNAPSHOT_PATH: 'synthetic-snapshot.json',
+    })).rejects.toThrow('RESTORE_ARCHIVE_TOMBSTONE_COVERAGE_UNVERIFIED');
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.agmSharedArchiveRecord.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('continues to reject unverified ledger checkpoints', async () => {
+    const db = fixture();
+    (readVerifiedLedger as jest.Mock).mockResolvedValue([{ action: 'COMPACTION_CHECKPOINT' }]);
+    await expect(applyRestoreSuppressions(db, {
+      DSAR_SUPPRESSION_LEDGER_PATH: 'synthetic-ledger.jsonl',
+      DSAR_SUPPRESSION_LEDGER_KEY: Buffer.alloc(32, 7).toString('base64'),
+    })).rejects.toThrow('RESTORE_SUPPRESSION_LEDGER_COVERAGE_UNVERIFIED');
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('blocks the restore wrapper before importing any dump', () => {
+    const root = join(__dirname, '..', '..', '..');
+    const dir = mkdtempSync(join(root, '.archive-gate-test-'));
+    const gitBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const bash = process.env.AGM_TEST_BASH || (process.platform === 'win32' && existsSync(gitBash) ? gitBash : 'bash');
+    try {
+      const windowsShims = process.platform === 'win32'
+        ? 'install() { mkdir -p -- "$4"; }; flock() { return 0; }; export -f install flock; '
+        : '';
+      const result = spawnSync(bash, ['-c',
+        `${windowsShims}AGM_RESTORE_GATE_PATH="$(pwd)/$1/gate.json" bash deploy/operations/restore-with-dsar-gate.sh`,
+        'archive-gate-test', basename(dir)], { cwd: root, encoding: 'utf8' });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('reason=archive_tombstone_coverage_unverified');
+      expect(JSON.parse(readFileSync(join(dir, 'gate.json'), 'utf8'))).toMatchObject({ status: 'BLOCKED' });
+      expect(existsSync(join(dir, 'gate.json.proof'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

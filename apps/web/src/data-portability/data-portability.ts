@@ -78,7 +78,9 @@ export async function createAgmDataExport(
       'agm.admin.session (session credential)',
       'agm.auth.accessToken (authentication credential)',
       'Android app-private databases and WebView cache (not part of the export contract)',
-      ...(indexedDb ? [] : ['IndexedDB OCR archive (no database handle supplied)']),
+      ...(indexedDb
+        ? typeof indexedDb.databases === 'function' ? [] : ['IndexedDB OCR archive (database inventory unavailable)']
+        : ['IndexedDB OCR archive (no database handle supplied)']),
     ],
   };
 
@@ -86,7 +88,7 @@ export async function createAgmDataExport(
     ...unsigned,
     integrity: {
       algorithm: 'SHA-256',
-      digest: await sha256(canonicalJson(unsigned)),
+      digest: await sha256(canonicalJson(JSON.parse(JSON.stringify(unsigned)))),
     },
   };
 }
@@ -143,6 +145,9 @@ export async function restoreAgmDataMergeOnly(
   now = new Date().toISOString(),
   indexedDb?: IDBFactory,
 ): Promise<RestoreResult> {
+  if (data.included.indexedDb && !indexedDb) {
+    throw new Error('OCR_ARCHIVE_RESTORE_DATABASE_UNAVAILABLE');
+  }
   const preview = previewAgmRestore(data, localStorage, sessionStorage);
   restoreStorage(data.included.localStorage, localStorage, preview.localKeysToAdd);
   restoreStorage(data.included.sessionStorage, sessionStorage, preview.sessionKeysToAdd);
@@ -185,12 +190,13 @@ async function snapshotIndexedDb(indexedDb: IDBFactory): Promise<IndexedDbSnapsh
     const records = await requestResult<unknown[]>(db.transaction('ocrDocuments').objectStore('ocrDocuments').getAll());
     const serialized: SerializedOcrRecord[] = [];
     for (const record of records) {
-      if (!record || typeof record !== 'object') continue;
+      if (!record || typeof record !== 'object') throw new Error('OCR_ARCHIVE_EXPORT_UNSUPPORTED_RECORD');
       const candidate = record as Record<string, unknown>;
       const image = candidate.image instanceof Blob ? await blobToBase64(candidate.image) : '';
       const thumbnail = candidate.thumbnail instanceof Blob ? await blobToBase64(candidate.thumbnail) : '';
-      if (!image || !thumbnail) continue;
-      serialized.push({ ...candidate, image: undefined, thumbnail: undefined, imageData: image, thumbnailData: thumbnail });
+      if (!image || !thumbnail) throw new Error('OCR_ARCHIVE_EXPORT_UNSUPPORTED_RECORD');
+      const { image: _image, thumbnail: _thumbnail, ...metadata } = candidate;
+      serialized.push({ ...metadata, imageData: image, thumbnailData: thumbnail });
     }
     return { database: 'agm-cockpit', version: 1, store: 'ocrDocuments', records: serialized };
   } finally {
@@ -201,7 +207,7 @@ async function snapshotIndexedDb(indexedDb: IDBFactory): Promise<IndexedDbSnapsh
 async function restoreIndexedDbMergeOnly(indexedDb: IDBFactory, snapshot: IndexedDbSnapshot) {
   const db = await openExistingOrCreateDatabase(indexedDb, snapshot.database);
   try {
-    if (!db.objectStoreNames.contains(snapshot.store)) return;
+    if (!db.objectStoreNames.contains(snapshot.store)) throw new Error('OCR_ARCHIVE_RESTORE_STORE_UNAVAILABLE');
     const transaction = db.transaction(snapshot.store, 'readwrite');
     const store = transaction.objectStore(snapshot.store);
     for (const record of snapshot.records) {
@@ -219,8 +225,23 @@ async function restoreIndexedDbMergeOnly(indexedDb: IDBFactory, snapshot: Indexe
 function openExistingDatabase(indexedDb: IDBFactory, name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDb.open(name);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed.'));
+    let creationAttempted = false;
+    request.onupgradeneeded = () => {
+      creationAttempted = true;
+      if (request.transaction) request.transaction.abort();
+      else reject(new Error('OCR_ARCHIVE_EXPORT_DATABASE_CHANGED'));
+    };
+    request.onsuccess = () => {
+      if (creationAttempted) {
+        request.result.close();
+        reject(new Error('OCR_ARCHIVE_EXPORT_DATABASE_CHANGED'));
+      } else {
+        resolve(request.result);
+      }
+    };
+    request.onerror = () => reject(creationAttempted
+      ? new Error('OCR_ARCHIVE_EXPORT_DATABASE_CHANGED')
+      : request.error ?? new Error('IndexedDB open failed.'));
   });
 }
 

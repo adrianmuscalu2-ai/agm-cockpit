@@ -20,6 +20,7 @@ No item authorizes deployment. Execute only in an approved deployment window.
 - [ ] CORS accepts only the approved frontend origins.
 - [ ] API restart returns ready and migrations remain idempotent.
 - [ ] Backup produces a mode-0600 dump and matching SHA-256 manifest.
+- [ ] `check-backup-health.sh` passes as an account able to read the backup and access Docker.
 - [ ] Disposable restore rehearsal passes with `AGM_EXPECTED_MIGRATION_COUNT` complete migrations.
 - [ ] `https://app.agmcockpit.com/` returns 308 with `Location: /basic`.
 - [ ] `https://app.agmcockpit.com/basic` returns 200 and the audited AGM asset signature.

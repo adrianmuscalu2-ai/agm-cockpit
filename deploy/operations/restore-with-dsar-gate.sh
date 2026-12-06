@@ -19,6 +19,8 @@ work="$(mktemp -d "$gate_dir/.restore-gate.XXXXXXXX")"
 trap 'rm -f -- "$work/gate.json" "$work/proof.json"; rmdir -- "$work"' EXIT
 printf '{"status":"BLOCKED","reason":"RESTORE_SUPPRESSION_NOT_VERIFIED"}\n' >"$work/gate.json"
 mv -T -- "$work/gate.json" "$AGM_RESTORE_GATE_PATH"
+# Individual archive deletions have no independently verified replay coverage.
+fail archive_tombstone_coverage_unverified
 for name in AGM_RESTORE_DUMP AGM_RESTORE_DUMP_SHA256 AGM_RESTORE_DATABASE_URL DSAR_SUPPRESSION_LEDGER_PATH AGM_RESTORE_LEDGER_SHA256 DSAR_SUPPRESSION_LEDGER_KEY GMAIL_REPLAY_SUPPRESSION_SNAPSHOT_PATH AGM_RESTORE_GMAIL_SNAPSHOT_SHA256; do [[ -n "${!name:-}" ]]||fail "${name}_required"; done
 [[ "$AGM_RESTORE_DUMP" == /* && -f "$AGM_RESTORE_DUMP" && ! -L "$AGM_RESTORE_DUMP" ]]||fail dump_path_invalid
 [[ "$DSAR_SUPPRESSION_LEDGER_PATH" == /* && -f "$DSAR_SUPPRESSION_LEDGER_PATH" && ! -L "$DSAR_SUPPRESSION_LEDGER_PATH" ]]||fail ledger_path_invalid

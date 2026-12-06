@@ -6240,6 +6240,9 @@ async function exportLocalData() {
       window.indexedDB,
     );
     const content = serializeAgmDataExport(exported);
+    const ocrWarning = exported.excluded.some((entry) => entry.startsWith('IndexedDB OCR archive ('))
+      ? ' Arhiva OCR nu a fost verificată.'
+      : '';
     if (isNativeAndroidDataExportAvailable()) {
       const nativeResult = await saveJsonWithNativeAndroid({
         fileName: `agm-cockpit-local-data-${new Date().toISOString().slice(0, 10)}.json`,
@@ -6247,19 +6250,24 @@ async function exportLocalData() {
       });
       if (nativeResult.status === 'SAVED') {
         if (nativeResult.bytes <= 0) throw new Error('native export empty');
-        state.status = `Export verificat: ${nativeResult.bytes} octeți.`;
+        state.status = `Export verificat: ${nativeResult.bytes} octeți.${ocrWarning}`;
       } else {
         state.status = 'Export local anulat de utilizator.';
       }
     } else {
       deliverExportFile(content, `agm-cockpit-local-data-${new Date().toISOString().slice(0, 10)}.json`);
       console.info('[AGM_EXPORT_TRACE] stage=export_verified');
-      state.status = 'Export local verificat și pregătit pentru descărcare.';
+      state.status = `Export local verificat și pregătit pentru descărcare.${ocrWarning}`;
     }
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code)
-      : 'UNKNOWN';
+      : error instanceof Error && [
+        'OCR_ARCHIVE_EXPORT_UNSUPPORTED_RECORD',
+        'OCR_ARCHIVE_EXPORT_DATABASE_CHANGED',
+      ].includes(error.message)
+        ? error.message
+        : 'UNKNOWN';
     state.status = `Export eșuat: ${code}`;
   }
   render();
@@ -6278,8 +6286,8 @@ async function importLocalData(file: File) {
     state.status = 'Restaurare locală verificată; datele eligibile au fost reunite.';
   } catch (error) {
     state.status = error instanceof Error
-      ? `Restaurare eșuată: ${error.message}`
-      : 'Restaurare eșuată: format necunoscut.';
+      ? `Restaurare incompletă: ${error.message}. Unele date ar putea fi deja reunite.`
+      : 'Restaurare incompletă: eroare necunoscută. Unele date ar putea fi deja reunite.';
   }
   render();
 }
