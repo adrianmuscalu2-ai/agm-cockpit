@@ -31,7 +31,7 @@ const required = [
   ['native Android routing', source.includes('isNativeAndroidDataExportAvailable()')],
   ['browser fallback retained', source.includes('deliverExportFile(')],
   ['web non-empty result guard', source.includes('nativeResult.bytes <= 0')],
-  ['javascript trace instrumentation', source.includes('[AGM_EXPORT_TRACE]') && source.includes('handler_invoked') && source.includes('sha256_ready') && source.includes('export_verified')],
+  ['javascript trace instrumentation', source.includes('[AGM_EXPORT_TRACE]') && source.includes('handler_invoked') && bridge.includes('sha256_ready') && source.includes('export_verified')],
   ['bridge trace instrumentation', bridge.includes('[AGM_EXPORT_TRACE]') && bridge.includes('bridge_prepare_start') && bridge.includes('bridge_save_start')],
   ['visible error path', source.includes('Export eșuat:') && bridge.includes('bridge_rejected')],
   ['native trace instrumentation', plugin.includes('Log.i') && plugin.includes('CACHE_WRITE_START') && plugin.includes('SELECTOR_LAUNCH') && plugin.includes('URI_VERIFY')],

@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { sha256 } from './data-portability/data-portability';
 
 export type NativeDataExportResult =
   | { status: 'SAVED'; sha256: string; bytes: number; uri: string }
@@ -22,11 +23,14 @@ export function isNativeAndroidDataExportAvailable() {
   return Capacitor.getPlatform() === 'android';
 }
 
-export function saveJsonWithNativeAndroid(options: { fileName: string; content: string; expectedSha256: string }) {
-  console.info('[AGM_EXPORT_TRACE] stage=bridge_prepare_start');
-  return nativeDataExport.prepareJson({
-    content: options.content,
-    expectedSha256: options.expectedSha256,
+export function saveJsonWithNativeAndroid(options: { fileName: string; content: string }) {
+  return sha256(options.content).then((expectedSha256) => {
+    console.info('[AGM_EXPORT_TRACE] stage=sha256_ready');
+    console.info('[AGM_EXPORT_TRACE] stage=bridge_prepare_start');
+    return nativeDataExport.prepareJson({
+      content: options.content,
+      expectedSha256,
+    });
   }).then((prepared) => {
     console.info(`[AGM_EXPORT_TRACE] stage=bridge_prepare_result status=${prepared.status} bytes=${prepared.bytes}`);
     console.info('[AGM_EXPORT_TRACE] stage=bridge_save_start');

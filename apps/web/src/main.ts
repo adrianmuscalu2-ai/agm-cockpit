@@ -6240,13 +6240,10 @@ async function exportLocalData() {
       window.indexedDB,
     );
     const content = serializeAgmDataExport(exported);
-    const sha256 = exported.integrity.digest;
-    console.info(`[AGM_EXPORT_TRACE] stage=sha256_ready sha256=${sha256}`);
     if (isNativeAndroidDataExportAvailable()) {
       const nativeResult = await saveJsonWithNativeAndroid({
         fileName: `agm-cockpit-local-data-${new Date().toISOString().slice(0, 10)}.json`,
         content,
-        expectedSha256: sha256,
       });
       if (nativeResult.status === 'SAVED') {
         if (nativeResult.bytes <= 0) throw new Error('native export empty');
