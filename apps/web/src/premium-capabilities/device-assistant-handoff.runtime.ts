@@ -1,3 +1,4 @@
+import { resolveAndroidAssistantCommand } from '../android-action-layer/android-assistant-command';
 import type { BasicLanguageCode } from '../language-registry';
 import {
   getAndroidActionProtocolStatus, isAndroidAssistantAvailable, type DeviceHandoffAction, type DeviceHandoffResult,
@@ -8,25 +9,13 @@ import { confirmationFor } from '../android-action-layer/confirmation-policy';
 import type { AndroidActionKind, AndroidActionResolution } from '../android-action-layer/android-action.contract';
 import { evaluatePermissionRequest } from '../android-action-layer/permission-guardian.client';
 
-const commandPatterns = [
-  /\b(deschide|porneste|apeleaza)\s+(asistentul\s+)?(android|telefonului|telefon)\b/i,
-  /\b(open|launch|start)\s+(the\s+)?(android|phone|device)\s+assistant\b/i,
-  /\b(offne|starte)\s+(den\s+)?(android|telefon|gerate)[ -]?assistent/i,
-  /\b(ouvre|lance)\s+(l[' ]?)?assistant\s+(android|du telephone)/i,
-  /\b(apri|avvia)\s+l[' ]assistente\s+(android|del telefono)/i,
-  /\b(abrir|abre)\s+(el\s+)?asistente\s+(android|del telefono)/i,
-];
-
 export function detectAndroidAssistantCommand(text: string) {
-  return commandPatterns.some((pattern) => pattern.test(text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')));
+  return resolveAndroidAssistantCommand(text) !== null;
 }
 
 export async function handleSpokenAndroidAssistantCommand(text: string, language: BasicLanguageCode, status: HTMLElement) {
-  if (!detectAndroidAssistantCommand(text) || !isAndroidAssistantAvailable()) return false;
-  const resolution: AndroidActionResolution = {
-    contractVersion:'android-action-resolution.v1',status:'RESOLVED',action:'ASSISTANT',reason:'SPOKEN_ASSISTANT_REQUEST',
-    source:'GENERAL_HANDOFF',confirmation:confirmationFor('ASSISTANT'),
-  };
+  const resolution = resolveAndroidAssistantCommand(text);
+  if (!resolution || !isAndroidAssistantAvailable()) return false;
   const receipt = await executeAndroidAction(text, resolution);
   const result = receiptToHandoff(receipt);
   status.textContent = resultMessage(result, language);

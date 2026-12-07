@@ -1,3 +1,5 @@
+import { resolveAndroidAssistantCommand } from '../src/android-action-layer/android-assistant-command';
+import { resolveDriverVoiceCommand } from '../src/android-action-layer/driver-voice-mode';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { basicLanguageCodes } from '../src/language-registry';
@@ -54,3 +56,28 @@ assert.match(manifest, /android\.intent\.action\.SET_ALARM/);
 assert.doesNotMatch(`${java}\n${plugin}\n${gateway}\n${manifest}`, /gemini|googlequicksearchbox|bixby|AccessibilityService/i);
 
 console.log('DEVICE ASSISTANT / ANDROID HANDOFF: PASS (12 languages, guarded official handoff actions, controlled fallback)');
+
+for (const command of ['Deschide AI Android', 'Te rog, deschide asistentul telefonului.', 'Open the phone assistant', 'Öffne den Android-Assistenten', 'Ouvre l’assistant Android', "Apri l'assistente Android", 'Abre el asistente Android']) {
+  assert.equal(resolveAndroidAssistantCommand(command)?.action, 'ASSISTANT', command);
+  assert.equal(resolveAndroidAssistantCommand(command)?.payload?.contextText, undefined);
+  assert.equal(resolveDriverVoiceCommand(command, () => { throw Error('Must not read private context'); }).handled, true);
+}
+for (const [command, expected] of [
+  ['Transferă către asistentul Android: Cum ajung la München?', 'Cum ajung la München?'],
+  ['Transferă întrebarea către AI Android: Sună la service?', 'Sună la service?'],
+  ['Întreabă asistentul Android cum va fi vremea în Zürich?', 'cum va fi vremea în Zürich?'],
+  ['Ask the Android assistant where is the next service station?', 'where is the next service station?'],
+  ['Send to the Android assistant: Calendar: mâine la 10:30.', 'Calendar: mâine la 10:30.'],
+]) {
+  const resolution = resolveAndroidAssistantCommand(command!);
+  assert.equal(resolution?.payload?.contextText, expected);
+  const commandResult = resolveDriverVoiceCommand(command!, () => { throw Error('Must not read private context'); });
+  assert.equal(commandResult.handled, true);
+  if (commandResult.handled) assert.equal(commandResult.resolution.action, 'ASSISTANT');
+}
+for (const command of ['Nu deschide asistentul Android', 'Cum deschid asistentul Android?', 'Nu întreba asistentul Android despre mine', 'Explică comanda deschide asistentul Android', 'Deschide asistentul Android și trimite un mesaj', 'Transferă către asistentul Android:   ']) {
+  assert.equal(resolveAndroidAssistantCommand(command), null, command);
+  assert.equal(detectAndroidAssistantCommand(command), false, command);
+}
+assert.equal(resolveAndroidAssistantCommand('Întreabă asistentul Android ' + 'x'.repeat(2500))?.payload?.contextText?.length, 2000);
+console.log('PASS: explicit assistant opening, dictated question, exact text preservation, no implicit private context, negative/quoted/compound commands excluded.');

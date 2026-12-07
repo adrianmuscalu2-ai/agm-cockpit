@@ -10,9 +10,9 @@ globalThis.sessionStorage = globalThis.localStorage = { getItem: k => storage.ge
 globalThis.window = { dispatchEvent() {} };
 globalThis.fixture = { calls: 0, approved: true, block: false, release: null, lookup: { status: 'AMBIGUOUS', reason: 'CONTACT_AMBIGUOUS' } };
 const mocks = {
-  '@capacitor/core': `export const Capacitor={getPlatform:()=> 'android'}; export const registerPlugin=()=>({performDeviceHandoff:async request=>{fixture.request=request;fixture.calls++;return {status:'OPENED',target:'synthetic.target'}},launchAssistant:async()=>{fixture.calls++;return {status:'OPENED'}},checkContactsPermission:async()=>({state:'granted'}),resolveContact:async()=>fixture.lookup});`,
+  '@capacitor/core': `export const Capacitor={getPlatform:()=> 'android'}; export const registerPlugin=()=>({performDeviceHandoff:async request=>{fixture.request=request;fixture.calls++;return {status:'OPENED',target:'synthetic.target'}},launchAssistant:async options=>{fixture.assistantRequest=options;fixture.calls++;return {status:'OPENED',fallback:options.contextText?'ASSISTANT_TEXT_CHOOSER_OPENED':'NONE'}},checkContactsPermission:async()=>({state:'granted'}),resolveContact:async()=>fixture.lookup});`,
   '../device-capability-router/device-capability.runtime': `export const routeDeviceOperation=async()=>({authority:'EXTERNAL_DEVICE_AI'});export const inspectAndroidApplication=async()=>fixture.installed??null;export const discoverAndroidApplications=async()=>[];`,
-  '../device-capability-router/device-handoff.context': `export const captureDeviceHandoffContext=()=>{};export const installDeviceHandoffResumeListener=()=>{};`,
+  '../device-capability-router/device-handoff.context': `export const captureDeviceHandoffContext=options=>{fixture.captured=options};export const installDeviceHandoffResumeListener=()=>{};`,
   '../android-action-layer/permission-guardian.client': `export async function evaluatePermissionRequest(){if(fixture.block)await new Promise(r=>fixture.release=r);return {authorityGranted:fixture.approved,reasonCode:'GUARDIAN_FIXTURE',evidenceId:'fixture',correlationId:'fixture'};}`,
   './permission-guardian.client': `export const evaluatePermissionRequest=async()=>null;`,
 };
@@ -86,3 +86,19 @@ assert.equal((await executeAndroidAction('Formeaza numarul +1 202 555 0123',lite
 assert.equal((await executeAndroidAction('Formeaza numarul +1 202 555 0123',literalDial,{agmConfirmed:true})).result,'OPENED');
 assert.equal(fixture.request.value,'+1 202 555 0123');assert.equal(fixture.request.action,'DIAL');
 console.log('PASS: explicit phone number preserved over model contact-name guess; confirmation remains required.');
+
+const assistant = {...make(), action:'ASSISTANT', confirmation:'USER_COMMAND', payload:{contextText:'Public question'}};
+const assistantReceipt = await executeAndroidAction('Send to the Android assistant: Public question', assistant);
+assert.equal(assistantReceipt.result,'OPENED');
+assert.equal(assistantReceipt.fallback,'ASSISTANT_TEXT_CHOOSER_OPENED');
+assert.equal(fixture.assistantRequest.contextText,'Public question');
+assert.equal(fixture.captured.draft,'Send to the Android assistant: Public question');
+assert.equal(fixture.captured.sensitivity,'USER_TEXT');
+const beforeAssistantCancel=fixture.calls;
+fixture.block=true;active=true;
+const assistantPending=executeAndroidAction('Open Android assistant',{...assistant,payload:{}},{stillAuthorized:()=>active});
+while(!fixture.release)await new Promise(r=>setTimeout(r,1));
+active=false;fixture.release();fixture.block=false;fixture.release=null;
+assert.equal((await assistantPending).result,'UNAVAILABLE');
+assert.equal(fixture.calls,beforeAssistantCancel);
+console.log('PASS: assistant text uses native chooser, preserves return draft and respects cancellation after async authorization.');

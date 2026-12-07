@@ -94,3 +94,11 @@ console.log('Profile lookup, app command and sensitive override: PASS');
  console.log('Disabled application blocked before native handoff: PASS');
  console.log('Persistent individual revocation, model/legacy routes, late checks and truthful functional status: PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+for (const command of ['Te rog, deschide aplicația Unknown Tool.', 'Deschide Unknown Tool, te rog!', 'Please open the app Unknown Tool', 'Öffne die App Unknown Tool, bitte.', 'Ouvre l’application Unknown Tool', "Apri l'applicazione Unknown Tool", 'Abre la aplicación Unknown Tool', 'Otwórz aplikację Unknown Tool', 'Öppna appen Unknown Tool', 'Deschide   Unknown   Tool']) {
+  assert.equal(resolveProfileApplicationCommand(command, storage)?.payload?.value, 'com.example.tool', command);
+}
+for (const command of ['Nu deschide Unknown Tool', 'Poți să deschizi Unknown Tool?', 'Deschide Unknown Tool și trimite un mesaj', 'Explică deschide Unknown Tool', 'Deschide Unknown']) {
+  assert.equal(resolveProfileApplicationCommand(command, storage), null, command);
+}
+console.log('PASS: complete application names across opening phrases; negatives, partial names and compound actions are not executed.');

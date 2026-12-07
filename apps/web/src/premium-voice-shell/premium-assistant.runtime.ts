@@ -1,3 +1,4 @@
+import { resolveAndroidAssistantCommand } from '../android-action-layer/android-assistant-command';
 import { assistantActionCopy } from './assistant-action-copy';
 import { assistantLocalCopy } from './assistant-local-copy';
 import { terminologyAnswer } from './terminology-answer';
@@ -322,10 +323,11 @@ export function bindPremiumAssistantRuntime(){
      if(!announced){showPlaybackNotice();return true;}
      const result=await executeAndroidAction(confirmation.pending.text,confirmation.pending.resolution,{agmConfirmed:true,stillAuthorized:()=>!disposed&&executionSequence===requestSequence});if(disposed||executionSequence!==requestSequence)return true;const message=driverActionMessage(result.result,result.fallback??'',language,result.resolution);response.textContent=message;panel.hidden=false;status.textContent=message;const feedbackPlayback=speakRuntimeMessage(message,'voice-confirmation-result');const feedbackSequence=requestSequence;const feedbackTurn=activeTurnId;await feedbackPlayback;if(!isFeedbackCurrent(feedbackSequence,feedbackTurn))return true;if(result.result==='OPENED')window.dispatchEvent(new CustomEvent('agm-android-assistant-handoff'));return true;
     }
+   const assistantHandoff=resolveAndroidAssistantCommand(confirmedText);
    const planningRequest=assistantThinkingProfile({confirmedText,history}).planning;
-   if(!planningRequest){
-   if(!requestsFreshEmail(confirmedText)&&isReplyDraftRequest(confirmedText,Boolean(readDriverContext()))) return prepareEmailReply(confirmedText);
-   const contactLibrary=requestsFreshEmail(confirmedText)?{command:{handled:false as const},package:{status:'VERIFIED_NO_DATA' as const}}:await resolveProfilePersonalContactThroughAuthority({text:confirmedVoiceText(confirmedText),language,storage:localStorage,surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',domain:'PREMIUM'});
+   if(!planningRequest||assistantHandoff){
+   if(!assistantHandoff&&!requestsFreshEmail(confirmedText)&&isReplyDraftRequest(confirmedText,Boolean(readDriverContext()))) return prepareEmailReply(confirmedText);
+   const contactLibrary=(assistantHandoff||requestsFreshEmail(confirmedText))?{command:{handled:false as const},package:{status:'VERIFIED_NO_DATA' as const}}:await resolveProfilePersonalContactThroughAuthority({text:confirmedVoiceText(confirmedText),language,storage:localStorage,surface:isNativeAudioAvailable()?'ANDROID':'BROWSER',domain:'PREMIUM'});
    const contactCommand=contactLibrary.command;
    if(!contactCommand.handled&&contactLibrary.package.status!=='VERIFIED_NO_DATA'){
     const message=assistantActionCopy(language,'libraryFailure');
@@ -339,10 +341,10 @@ export function bindPremiumAssistantRuntime(){
     }
    }
    const applicationSequence=requestSequence;
-   const profileApplication=resolveProfileApplicationCommand(confirmedText,localStorage)??(isNativeAudioAvailable()?await resolveInstalledApplicationCommand(confirmedText):null);
+   const profileApplication=assistantHandoff?null:resolveProfileApplicationCommand(confirmedText,localStorage)??(isNativeAudioAvailable()?await resolveInstalledApplicationCommand(confirmedText):null);
    if(disposed||applicationSequence!==requestSequence)return true;
-   const driverCommand=profileApplication?{handled:true as const,resolution:profileApplication}:contactCommand.handled&&contactCommand.resolution?{handled:true as const,resolution:contactCommand.resolution}:resolveDriverVoiceCommand(confirmedVoiceText(confirmedText),readDriverContext);
-   const keepLocalDriver=profileApplication||contactCommand.handled||(driverCommand.handled&&(driverCommand.resolution.source==='ACTIVE_GMAIL_CONTEXT'||driverCommand.resolution.action==='OPEN_APP'||driverCommand.resolution.action==='READ_CONTEXT'||(driverCommand.resolution.action==='DIAL'&&Boolean(driverCommand.resolution.payload?.value))));
+   const driverCommand=assistantHandoff?{handled:true as const,resolution:assistantHandoff}:profileApplication?{handled:true as const,resolution:profileApplication}:contactCommand.handled&&contactCommand.resolution?{handled:true as const,resolution:contactCommand.resolution}:resolveDriverVoiceCommand(confirmedVoiceText(confirmedText),readDriverContext);
+   const keepLocalDriver=profileApplication||contactCommand.handled||(driverCommand.handled&&(driverCommand.resolution.source==='ACTIVE_GMAIL_CONTEXT'||driverCommand.resolution.action==='OPEN_APP'||driverCommand.resolution.action==='ASSISTANT'||driverCommand.resolution.action==='READ_CONTEXT'||(driverCommand.resolution.action==='DIAL'&&Boolean(driverCommand.resolution.payload?.value))));
    if(driverCommand.handled&&(!isNativeAudioAvailable()||keepLocalDriver)){
     const resolution=driverCommand.resolution;
     void evaluatePermissionRequest({phase:'OBSERVATION',requestedCapability:'INTENT_ROUTER',requestedPermissionOrScope:'NOT_REQUIRED',requestor:'agm.driver-voice-mode',reason:'Classify driver command',risk:'LOW',currentAuthority:'NOT_REQUIRED',evidence:`route:${resolution.status}:${resolution.action??'NONE'}:${resolution.reason}`});

@@ -14,6 +14,7 @@ export function resolveDriverVoiceCommand(text: string, readContext = readDriver
   // Let the canonical app parser recognize all supported opening phrases,
   // including "deschide aplicatia" and "open the app".
   const appResolution = routeAndroidAction(text, null);
+  if (appResolution.action === 'ASSISTANT') return { handled: true as const, resolution: appResolution };
   if (appResolution.action === 'OPEN_APP') return { handled: true as const, resolution: appResolution };
   if (appResolution.action === 'NAVIGATION' && appResolution.source === 'REQUEST') return { handled: true as const, resolution: appResolution };
   if (appResolution.reason !== 'DESTINATION_REQUIRED' && !driverCommands.test(normalized) && !/\b(?:pregateste|cauta|gaseste)\b.*\b(?:apel|apelul|contactul|numarul)\b/.test(normalized) && !/\b(?:deschide|open|porneste)\s+(?:aplicatia\s+)?(?:contacte|contactele|contacts|telefon|telefonul|phone|whatsapp)\b/.test(normalized)) return { handled: false as const };

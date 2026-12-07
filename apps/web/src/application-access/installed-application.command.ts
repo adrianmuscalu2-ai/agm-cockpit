@@ -1,7 +1,7 @@
 import type {AndroidActionResolution} from '../android-action-layer/android-action.contract';
 import {discoverAndroidApplications,type DiscoveredAndroidApplication} from '../device-capability-router/device-capability.runtime';
-const normalize=(value:string)=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-export function installedApplicationName(text:string){return /^(?:deschide|porneste|open|launch|offne|starte)\s+(?:aplicatia\s+|the app\s+)?(.+?)[.!?]*$/.exec(normalize(text))?.[1];}
+import { applicationOpeningName, normalizeApplicationName as normalize } from './application-opening';
+export const installedApplicationName = applicationOpeningName;
 export function matchInstalledApplication(text:string,apps:DiscoveredAndroidApplication[]):AndroidActionResolution|null{
  const name=installedApplicationName(text);if(!name)return null;
  // Brand alias is bound to the verified installed package, never a guessed route.

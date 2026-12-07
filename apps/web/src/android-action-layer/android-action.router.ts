@@ -1,5 +1,7 @@
 import type { ActiveDriverContext, AndroidActionPayload, AndroidActionResolution } from './android-action.contract';
 import { confirmationFor } from './confirmation-policy';
+import { applicationOpeningName } from '../application-access/application-opening';
+import { resolveAndroidAssistantCommand } from './android-assistant-command';
 
 const resolved = (action: NonNullable<AndroidActionResolution['action']>, reason: string, source: AndroidActionResolution['source'], payload: AndroidActionResolution['payload'] = {}): AndroidActionResolution => ({
   contractVersion: 'android-action-resolution.v1', status: 'RESOLVED', action, reason, source, payload, confirmation: confirmationFor(action),
@@ -12,6 +14,8 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
   const raw = text.trim();
   const value = normalize(raw);
   if (!value) return unresolved('CLARIFICATION_REQUIRED', 'EMPTY_REQUEST');
+  const assistantCommand = resolveAndroidAssistantCommand(raw);
+  if (assistantCommand) return assistantCommand;
   const openingDestination = /(?:deschide|porne[șs]te|open|launch|start|öffne|offne|starte)\s+(?:aplica[țt]ia\s+|the\s+app\s+)?(?:google maps|maps|waze|tom\s*tom)\s+(?:la|c[ăa]tre|to|at|nach)\b\s*(.*)$/i.exec(raw);
   const prepareContact = /(?:preg[aă]te[sș]te\s+(?:apelul|un apel)(?:\s+(?:pentru|c[aă]tre))?|caut[aă]|g[aă]se[sș]te)\s+(?:(?:contactul|num[aă]rul|pe|lui)\s+)*(.+?)[.!?]*$/i.exec(raw);
   if (prepareContact && (/\b(?:apel|apelul|contactul|numarul)\b/.test(value))) {
@@ -35,10 +39,10 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
       ? resolved('NAVIGATION', 'DESTINATION_RESOLVED', contextualReference || !requested ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', payload)
       : unresolved('CLARIFICATION_REQUIRED', 'DESTINATION_REQUIRED');
   }
-  const openApp = /\b(?:deschide|porneste|open|launch|start|offne|starte)\s+(?:aplicatia\s+|the\s+app\s+)?(google maps|maps|waze|tom tom|tomtom|gmail|camera|kamera|contacte|contactele|contacts|telefon|telefonul|phone|whatsapp)\b/i.exec(value);
-  if (openApp) {
+  const openApp = applicationOpeningName(raw);
+  if (openApp && /^(google maps|maps|waze|tom tom|tomtom|gmail|camera|kamera|contacte|contactele|contacts|telefon|telefonul|phone|whatsapp)$/.test(openApp)) {
     const labels: Record<string, string> = { maps:'Maps','google maps':'Maps',waze:'Waze','tom tom':'TomTom',tomtom:'TomTom',gmail:'Gmail',camera:'Camera',kamera:'Camera',contacte:'Contacts',contactele:'Contacts',contacts:'Contacts',telefon:'Phone',telefonul:'Phone',phone:'Phone',whatsapp:'WhatsApp' };
-    return resolved('OPEN_APP', 'APP_LABEL_RESOLVED', 'REQUEST', { value: labels[openApp[1]!] ?? openApp[1] });
+    return resolved('OPEN_APP', 'APP_LABEL_RESOLVED', 'REQUEST', { value: labels[openApp] ?? openApp });
   }
   const messengerCall = /(?:apeleaza|suna|call)\s+(.+?)\s+(?:pe|prin|cu|on|via)\s+messenger[.!?]*$/i.exec(value);
   if (messengerCall) {
@@ -87,7 +91,6 @@ export function routeAndroidAction(text: string, context: ActiveDriverContext | 
     return shareText ? resolved('SHARE', 'ANDROID_CHOOSER_REQUIRED', context?.shareText ? 'ACTIVE_GMAIL_CONTEXT' : 'REQUEST', { value: shareText, contextText: shareText, mimeType: 'text/plain', ...(context?.shareText ? { expiresAtEpochMs: context.expiresAtEpochMs } : {}) }) : unresolved('CLARIFICATION_REQUIRED', 'SHARE_PAYLOAD_REQUIRED');
   }
   if (/\b(sterge|delete|remove|wifi|bluetooth|setari sistem|system settings|instaleaza|uninstall)\b/.test(value)) return unresolved('UNSUPPORTED', 'ACTION_NOT_ALLOWLISTED');
-  if (/\b(?:deschide|porneste|open|launch|offne|starte)\b.*\b(?:asistent|asistentul|assistant|assistent)\b/.test(value)) return resolved('ASSISTANT', 'GENERAL_ASSISTANT_HANDOFF', 'GENERAL_HANDOFF');
   return unresolved('UNSUPPORTED', 'NO_ACTION_INTENT');
 }
 

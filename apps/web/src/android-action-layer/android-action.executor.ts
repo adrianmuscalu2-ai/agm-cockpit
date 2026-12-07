@@ -108,7 +108,7 @@ export async function executeAndroidAction(text: string, resolution: AndroidActi
   const native = effectiveResolution.action === 'SETTINGS'
     ? await openAndroidAssistantSettings()
     : effectiveResolution.action === 'ASSISTANT'
-      ? await launchAndroidAssistant({ moduleId: 'android-action-layer', sensitivity, contextText: payload.contextText, draftSelector: '[data-assistant-transcript]', stillAuthorized })
+      ? await launchAndroidAssistant({ moduleId: 'android-action-layer', sensitivity, contextText: payload.contextText, draft: text, draftSelector: '[data-assistant-transcript]', stillAuthorized })
       : await performAndroidDeviceHandoff({ action: effectiveResolution.action as DeviceHandoffAction, ...payload }, {
         moduleId: `android-action-${effectiveResolution.action!.toLowerCase()}`, sensitivity,
         captureContext: effectiveResolution.source !== 'ACTIVE_GMAIL_CONTEXT', stillAuthorized,
