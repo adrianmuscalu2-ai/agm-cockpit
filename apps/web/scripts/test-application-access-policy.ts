@@ -50,6 +50,16 @@ const context=profileConversationContext('Ce firma am in profil?',storage,storag
 assert.match(context,/Example/);assert.equal(context.includes('PRIVATE SIGNATURE'),false);assert.equal(context.includes('123'),false);
 assert.equal(profileConversationContext('Salut',storage,storage),undefined);
 assert.match(profileConversationContext('Care este telefonul meu?',storage,storage)!,/123/);
+for(const query of ['Cum mă cheamă?', 'Cine sunt eu?', 'Who am I?', 'Wie heiße ich?', 'Wer bin ich?', 'Comment je m’appelle ?', 'Hoe heet ik?', 'Как меня зовут?', 'Jak się nazywam?', 'Adım ne?', 'Si quhem?', 'Come mi chiamo?', '¿Cómo me llamo?', 'Vad heter jag?']) {
+ const self=profileConversationContext(query,storage,storage);
+ assert.ok(self,`Own-profile context missing for ${query}`);
+ assert.equal(JSON.parse(self).displayName,'Demo');
+ assert.equal(self.includes('123'),false,'Name questions must not add telephone data.');
+ assert.equal(self.includes('PRIVATE SIGNATURE'),false);
+}
+for(const query of ['Cum te cheamă?', 'Who are you?', 'Cum se cheamă gara din Berlin?', 'Nu spune cum mă cheamă.']) {
+ assert.equal(profileConversationContext(query,storage,storage),undefined,`Do not attach own-profile context to ${query}`);
+}
 console.log('Profile lookup, app command and sensitive override: PASS');
 
 (async()=>{
