@@ -37,6 +37,7 @@ export class GmailCommunicationProvider implements CommunicationProviderPort {
   constructor(private readonly config: ConfigService) {}
 
   private cachedToken?: { value: string; expiresAt: number };
+  private refreshInFlight?: Promise<string>;
   private telemetry:CommunicationProviderTelemetry={requestCount:0,latencyMs:0,timeouts:0,rateLimitEvents:0,errors:0};
 
   consumeTelemetry(){const value={...this.telemetry};this.telemetry={requestCount:0,latencyMs:0,timeouts:0,rateLimitEvents:0,errors:0};return value;}
@@ -160,18 +161,25 @@ export class GmailCommunicationProvider implements CommunicationProviderPort {
   }
 
   private async gmail(path: string, init?: RequestInit) {
-    const request = async () => this.trackedFetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
-      ...init,
-      headers: { authorization: `Bearer ${await this.accessToken()}`, 'content-type': 'application/json', ...init?.headers },
-    });
-    let response: Response;
-    try { response = await request(); }
+    const request = async () => {
+      const token = await this.accessToken();
+      const response = await this.trackedFetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...init?.headers },
+      });
+      return {response, token};
+    };
+    let attempt: {response: Response; token: string};
+    try { attempt = await request(); }
     catch (error) { if (error instanceof GmailProviderError) throw error; throw new GmailProviderError('NETWORK_UNAVAILABLE'); }
-    if (response.status === 401 && !this.config.get<string>('GMAIL_ACCESS_TOKEN')) {
-      this.cachedToken = undefined;
-      try { response = await request(); }
+    if (attempt.response.status === 401 && this.hasRefreshFlow()) {
+      // The refresh flow takes precedence over a legacy static token. A late
+      // failure from an older request must not invalidate its replacement.
+      if (this.cachedToken?.value === attempt.token) this.cachedToken = undefined;
+      try { attempt = await request(); }
       catch (error) { if (error instanceof GmailProviderError) throw error; throw new GmailProviderError('NETWORK_UNAVAILABLE'); }
     }
+    const {response} = attempt;
     if (!response.ok) throw new GmailProviderError(response.status === 401 || response.status === 403 ? 'AUTHORIZATION_FAILED' : 'API_FAILED', response.status);
     return response;
   }
@@ -181,6 +189,13 @@ export class GmailCommunicationProvider implements CommunicationProviderPort {
     // Prefer OAuth refresh whenever configured; a legacy static access token may be expired.
     if (!this.hasRefreshFlow() && staticToken) return staticToken;
     if (this.cachedToken && this.cachedToken.expiresAt > Date.now() + 60_000) return this.cachedToken.value;
+    if (!this.refreshInFlight) this.refreshInFlight = this.refreshAccessToken();
+    const refresh = this.refreshInFlight;
+    try { return await refresh; }
+    finally { if (this.refreshInFlight === refresh) this.refreshInFlight = undefined; }
+  }
+
+  private async refreshAccessToken() {
     const body = new URLSearchParams({
       client_id: this.config.getOrThrow<string>('GMAIL_OAUTH_CLIENT_ID'),
       client_secret: this.config.getOrThrow<string>('GMAIL_OAUTH_CLIENT_SECRET'),

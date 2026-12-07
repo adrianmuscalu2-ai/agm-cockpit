@@ -154,6 +154,70 @@ describe('Gmail provider OAuth continuity', () => {
   const allow = async (ids: readonly string[]) => ids;
   afterEach(() => jest.restoreAllMocks());
 
+  it('renews the OAuth token after 401 even when an unused legacy static token remains configured', async () => {
+    const config = new ConfigService({ GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_ACCESS_TOKEN:'unused-legacy-token',GMAIL_OAUTH_CLIENT_ID:'client-id',GMAIL_OAUTH_CLIENT_SECRET:'client-secret',GMAIL_OAUTH_REFRESH_TOKEN:'refresh-token' });
+    const providerFetch=jest.spyOn(global,'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({access_token:'access-one',expires_in:3600}),{status:200}))
+      .mockResolvedValueOnce(new Response('',{status:401}))
+      .mockResolvedValueOnce(new Response(JSON.stringify({access_token:'access-two',expires_in:3600}),{status:200}))
+      .mockResolvedValueOnce(new Response(JSON.stringify({messages:[]}),{status:200}));
+    await expect(new GmailCommunicationProvider(config).searchInbox('',1,allow)).resolves.toEqual([]);
+    expect(providerFetch).toHaveBeenCalledTimes(4);
+    expect(providerFetch.mock.calls[3]![1]?.headers).toMatchObject({authorization:'Bearer access-two'});
+  });
+
+  it('shares one OAuth refresh between concurrent authorized reads', async () => {
+    const config=new ConfigService({GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_OAUTH_CLIENT_ID:'client-id',GMAIL_OAUTH_CLIENT_SECRET:'client-secret',GMAIL_OAUTH_REFRESH_TOKEN:'refresh-token'});
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const providerFetch=jest.spyOn(global,'fetch').mockImplementation(async url=>{
+      if(String(url)==='https://oauth2.googleapis.com/token'){
+        await gate;return new Response(JSON.stringify({access_token:'shared-access',expires_in:3600}),{status:200});
+      }
+      return new Response(JSON.stringify({messages:[]}),{status:200});
+    });
+    const provider=new GmailCommunicationProvider(config);
+    const reads=[provider.searchInbox('one',1,allow),provider.searchInbox('two',1,allow)];
+    release();await expect(Promise.all(reads)).resolves.toEqual([[],[]]);
+    expect(providerFetch.mock.calls.filter(([url])=>String(url)==='https://oauth2.googleapis.com/token')).toHaveLength(1);
+  });
+
+  it('does not discard a renewed token when an older request reports a late 401', async () => {
+    const config=new ConfigService({GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_OAUTH_CLIENT_ID:'client-id',GMAIL_OAUTH_CLIENT_SECRET:'client-secret',GMAIL_OAUTH_REFRESH_TOKEN:'refresh-token'});
+    let release!:()=>void,refreshes=0;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    jest.spyOn(global,'fetch').mockImplementation(async (url,init)=>{
+      if(String(url)==='https://oauth2.googleapis.com/token')return new Response(JSON.stringify({access_token:`access-${++refreshes}`,expires_in:3600}),{status:200});
+      if(new Headers(init?.headers).get('authorization')==='Bearer access-1'){
+        if(String(url).includes('late')){await gate;return new Response('',{status:401});}
+        if(String(url).includes('fast'))return new Response('',{status:401});
+      }
+      return new Response(JSON.stringify({messages:[]}),{status:200});
+    });
+    const provider=new GmailCommunicationProvider(config);
+    await provider.searchInbox('prime',1,allow);
+    const late=provider.searchInbox('late',1,allow);
+    await provider.searchInbox('fast',1,allow);
+    release();await expect(late).resolves.toEqual([]);
+    expect(refreshes).toBe(2);
+  });
+
+  it('does not attempt OAuth renewal for a static-only connection', async () => {
+    const providerFetch=jest.spyOn(global,'fetch').mockResolvedValue(new Response('',{status:401}));
+    const provider=new GmailCommunicationProvider(new ConfigService({GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_ACCESS_TOKEN:'static-only'}));
+    await expect(provider.searchInbox('',1,allow)).rejects.toMatchObject({code:'AUTHORIZATION_FAILED',status:401});
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops after one renewal if Gmail rejects the replacement token too', async () => {
+    let refreshes=0;
+    const providerFetch=jest.spyOn(global,'fetch').mockImplementation(async url=>String(url)==='https://oauth2.googleapis.com/token'
+      ? new Response(JSON.stringify({access_token:`rejected-${++refreshes}`,expires_in:3600}),{status:200}) : new Response('',{status:401}));
+    const provider=new GmailCommunicationProvider(new ConfigService({GMAIL_FROM_ADDRESS:'agm@example.test',GMAIL_OAUTH_CLIENT_ID:'client-id',GMAIL_OAUTH_CLIENT_SECRET:'client-secret',GMAIL_OAUTH_REFRESH_TOKEN:'refresh-token'}));
+    await expect(provider.searchInbox('',1,allow)).rejects.toMatchObject({code:'AUTHORIZATION_FAILED',status:401});
+    expect(providerFetch).toHaveBeenCalledTimes(4);
+  });
+
   it('refreshes and retries once after a 401 access-token failure', async () => {
     const config = new ConfigService({ GMAIL_FROM_ADDRESS: 'agm@example.test', GMAIL_OAUTH_CLIENT_ID: 'client-id', GMAIL_OAUTH_CLIENT_SECRET: 'client-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'persistent-refresh-token' });
     const providerFetch = jest.spyOn(global, 'fetch')

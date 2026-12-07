@@ -1,0 +1,12 @@
+{
+  "scope": "TECHNICAL_CONNECTION_RECOVERY_PHONE_NOT_AVAILABLE",
+  "baselineRevision": "70fba6bf3e8e81e00c98c5c6b0a60f77af5d68b7",
+  "gmailRegressionBefore": {"newCasesFailed": 3, "existingAndBoundaryCasesPassed": 7},
+  "gmailRegressionAfter": {"suites": 3, "testsPassed": 32},
+  "connectorSessionCasesPassed": 12,
+  "existingChecksPassed": ["assistant client", "Android official handoff", "voice state machine", "Owner session continuity", "API scoped lint", "TypeScript and production Web build"],
+  "realGoogleProbe": {"existingAgmCustodyCandidates": 2, "matchingProductionClientAndAccount": 2, "usableRefreshGrants": 0, "result": "HTTP_400_invalid_grant", "mailContentRead": false, "productionCredentialsChanged": false},
+  "oauthReconnection": {"ownerExplicitlyAuthorized": true, "localFlowLaunch": "REJECTED_BY_AUTOMATIC_REVIEW", "reportedReason": "blocked by policy", "ownerLaterDeferred": true, "newCredentialsCreated": false},
+  "phone": {"afterValidation": "PENDING_OWNER_RETURN", "updated": false, "dataCleared": false},
+  "latencyClaim": "Fewer duplicate refresh calls demonstrated in fixtures; no post-update phone timings claimed"
+}

@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "runId": "2026-12-07T17-18-52-207Z",
+  "runner": "Controlled AGM Playwright/Chromium",
+  "status": "PASS",
+  "results": [
+    {
+      "id": "model-request-preemption",
+      "status": "PASS",
+      "staleResponseAbsent": true,
+      "newestResponseVisible": true,
+      "priorRequestFailed": true,
+      "cancelLatencyMs": 0
+    },
+    {
+      "id": "audio-output-preemption",
+      "status": "PASS",
+      "oldAudioStopped": true,
+      "activeAudio": "RASPUNS FINAL PATRU",
+      "activeAudioCount": 1,
+      "state": "SPEAKING",
+      "latency": "MIC→speech — ms · VAD — ms · STT — ms · orchestrator 7 ms · model 40 ms · context — ms · services — ms · client/transport 29 ms · TTS→audio 17 ms · transcript→audio 94 ms · MIC→audio — ms",
+      "telemetry": {
+        "cycleId": "5ae7162a-fcf6-4ab6-b56e-28be884e5377",
+        "listeningStartedAt": 5584,
+        "finalTranscriptAt": 5584,
+        "nativeTiming": {
+          "manualInputMs": 0
+        },
+        "engineRequestAt": 5585,
+        "engineResponseAt": 5660.700000047684,
+        "engineLatencyMs": 76,
+        "serverTiming": {
+          "timeToFirstTokenMs": 40,
+          "orchestratorMs": 7,
+          "modelMs": 40,
+          "answerCompleteMs": 47,
+          "serverTotalMs": 47,
+          "sourceResolutionMs": 0
+        },
+        "networkLatencyMs": 29,
+        "ttsRequestedAt": 5661.5,
+        "transcriptToTtsMs": 78,
+        "audioStartedAt": 5678.099999904633,
+        "ttsStartedAt": 5678.099999904633,
+        "ttsRequestToAudioStartMs": 17,
+        "transcriptToAudioStartMs": 94
+      }
+    },
+    {
+      "id": "expired-session-recovery",
+      "status": "PASS",
+      "voiceAuthRefreshes": 1,
+      "priorAccessPageRefreshes": 1,
+      "privateScopeRequired": true
+    }
+  ],
+  "browserContract": {
+    "plugin": "PASS",
+    "integratedControl": "PLATFORM LIMITATION / OPTIONAL EVIDENCE UNAVAILABLE",
+    "session": "PASS",
+    "target": "PASS"
+  },
+  "target": "http://127.0.0.1:61069",
+  "revision": "70fba6bf3e8e81e00c98c5c6b0a60f77af5d68b7",
+  "worktreeChanges": [
+    "M .github/workflows/production-release.yml",
+    " M apps/api/src/communications/providers/gmail.provider.ts",
+    " M apps/api/test/premium-assistant-gmail.spec.ts",
+    " M apps/web/package.json",
+    " M apps/web/public/android.html",
+    " M apps/web/src/android-action-layer/permission-guardian.client.ts",
+    " M apps/web/src/authenticated-api.ts",
+    "?? apps/web/scripts/test-authenticated-api.ts",
+    "?? evidence/agma-connections/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-14-03-027Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-29-08-844Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-31-04-992Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-33-43-274Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-36-18-771Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-38-27-555Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-42-00-721Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-44-11-805Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T17-15-27-982Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T17-18-52-207Z/",
+    "?? scripts/agma-production-latency-readonly.cjs",
+    "?? scripts/agma-provider-diagnostic.cjs",
+    "?? scripts/verify-agma-connector-session-replay.mts"
+  ],
+  "builtIndexSha256": "a71a6d235e673ebc7ea2e4144a03135103aa3adb1a375ae4486a31a8376bc97a",
+  "finishedAt": "2026-12-07T17:18:59.087Z",
+  "assistantRequests": [
+    {
+      "text": "PRIMA întrebare lentă",
+      "receivedAt": 1796663935474,
+      "status": "FULFILLED",
+      "finishedAt": 1796663937144
+    },
+    {
+      "text": "A DOUA întrebare prioritară",
+      "receivedAt": 1796663935682,
+      "status": "FULFILLED",
+      "finishedAt": 1796663935790
+    },
+    {
+      "text": "TREIA întrebare pentru audio",
+      "receivedAt": 1796663938013,
+      "status": "FULFILLED",
+      "finishedAt": 1796663938081
+    },
+    {
+      "text": "A PATRA întrebare finală",
+      "receivedAt": 1796663938244,
+      "status": "FULFILLED",
+      "finishedAt": 1796663938312
+    }
+  ],
+  "failedAssistantRequests": [
+    {
+      "text": "{\"productId\":\"agm-cockpit\",\"moduleId\":\"premium-cockpit\",\"language\":\"ro\",\"languageContext\":{\"version\":1,\"uiLanguage\":\"ro\",\"conversationLanguage\":\"ro\",\"documentLanguage\":\"und\",\"interlocutorLanguage\":\"und\",\"operationalLanguage\":\"ro\"},\"confirmedText\":\"PRIMA întrebare lentă\",\"surface\":\"BROWSER\",\"history\":[]}",
+      "failure": {
+        "errorText": "net::ERR_ABORTED"
+      }
+    }
+  ],
+  "console": [
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    }
+  ]
+}

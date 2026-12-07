@@ -1,0 +1,35 @@
+{
+  "at": "2026-12-07T17:16:43.923Z",
+  "scope": "ACTUAL_BASELINE_AND_CANDIDATE_CODE_WITH_ISOLATED_HTTP_FIXTURES",
+  "status": "PASS",
+  "baselineRevision": "70fba6bf3e8e81e00c98c5c6b0a60f77af5d68b7",
+  "baselineSha256": "1aa5dc4b9c4477f7b45524e98583cb4615d880a6e083a70a546a4d92ba239de3",
+  "candidateSha256": "e0eb9af0e9909c773d66c98addc63a8cc35ab26895130c0a55dd024f75411431",
+  "phoneValidated": false,
+  "samples": [
+    {
+      "variant": "before",
+      "scenario": "REFRESH_HTTP_503",
+      "sessionPreserved": false,
+      "outcome": "HTTP_RESPONSE"
+    },
+    {
+      "variant": "before",
+      "scenario": "REFRESH_MALFORMED_SUCCESS",
+      "sessionPreserved": false,
+      "outcome": "HTTP_RESPONSE"
+    },
+    {
+      "variant": "after",
+      "scenario": "REFRESH_HTTP_503",
+      "sessionPreserved": true,
+      "outcome": "TEMPORARILY_UNAVAILABLE"
+    },
+    {
+      "variant": "after",
+      "scenario": "REFRESH_MALFORMED_SUCCESS",
+      "sessionPreserved": true,
+      "outcome": "TEMPORARILY_UNAVAILABLE"
+    }
+  ]
+}

@@ -26,6 +26,7 @@ export async function evaluatePermissionRequest(request: GuardianEvaluationReque
   try {
     const response = await authenticatedApiFetch('/security/permission-guardian/evaluate', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+      signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) return null;
     const envelope = await response.json() as { data?: GuardianEvaluation };

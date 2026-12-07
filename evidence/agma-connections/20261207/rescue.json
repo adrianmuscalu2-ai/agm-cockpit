@@ -1,0 +1,15 @@
+{
+  "activation": "RESCUE ACTIVATED",
+  "scope": "LOCAL_BEFORE_AFTER_REPLAY_HARNESS",
+  "failure": "ERR_MODULE_NOT_FOUND: esbuild from workspace root",
+  "classification": "DEFECT DE CONFIGURARE",
+  "recovery": "Resolve the existing esbuild through the Vite dependency, following the established Android executor harness",
+  "softwareInstalled": false,
+  "productChangedToMaskToolFailure": false,
+  "minimalRetest": "verify-agma-connector-session-replay.mts",
+  "result": "RECOVERED",
+  "evidence": "session-before-after.json",
+  "preserved": ["32 Gmail API tests", "existing Web regression tests", "production Web build"],
+  "handoff": "HANDOFF TO ATLAS",
+  "nextAction": "Publish the validated connection corrections under the existing OWNER mandate"
+}
