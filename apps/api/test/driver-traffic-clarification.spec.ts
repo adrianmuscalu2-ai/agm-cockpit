@@ -1,4 +1,5 @@
 import { PremiumAssistantService } from '../src/premium-assistant/premium-assistant.service';
+import { missingTrafficRouteClarification } from '../src/premium-assistant/driver-traffic-clarification';
 
 const user = { userId: 'owner', companyId: 'tenant', roles: ['PREMIUM_ACCESS'], requestId: 'test', correlationId: 'test' };
 const base = { productId: 'agm-cockpit' as const, moduleId: 'premium-voice', language: 'ro', confirmedText: 'Cum este traficul pe traseul meu?', history: [] as Array<{role:'user'|'assistant';text:string}> };
@@ -14,6 +15,11 @@ const pair=(text:string,answer:string)=>[{role:'user' as const,text},{role:'assi
 
 describe('Missing route clarification without unnecessary provider work',()=>{
   afterEach(()=>jest.restoreAllMocks());
+  it('does not mistake the weather phrase spre seara for a remembered itinerary',()=>{
+    const history=pair('Cum va fi vremea maine in Berlin?','Mâine va fi rece; spre seară se răcește din nou.');
+    expect(missingTrafficRouteClarification(base,history,'RESTORED')).toMatch(/plecare.*destinați/);
+    expect(missingTrafficRouteClarification(base,pair(history[0].text,'Spre seară pleci din Heilbronn spre Berlin.'),'RESTORED')).toBeUndefined();
+  });
   it.each(Object.entries(questions))('asks for route endpoints in %s without provider access',async(language,confirmedText)=>{
     const fetcher=jest.spyOn(global,'fetch').mockRejectedValue(Error('Unexpected provider request'));
     const result=await new PremiumAssistantService(noProvider).respond(user,{...base,language,confirmedText});

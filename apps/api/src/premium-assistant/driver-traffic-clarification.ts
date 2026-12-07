@@ -52,7 +52,9 @@ export function missingTrafficRouteClarification(request: PremiumAssistantReques
     const question = history[index], answer = history[index + 1];
     if (question?.role !== 'user' || answer?.role !== 'assistant') return undefined;
     const previousClarification = bareQuestions.has(normalize(question.text)) && Object.values(messages).includes(answer.text);
-    if (!previousClarification && (!onlyPublicLookup(question.text) || routeHints.test(normalize(answer.text)))) return undefined;
+    // A forecast's "towards evening" is a time, not an itinerary endpoint.
+    const answerWithoutTimeOfDay = normalize(answer.text).replace(/\bspre (?:seara|dimineata|pranz|amiaza|noapte)\b/g, '');
+    if (!previousClarification && (!onlyPublicLookup(question.text) || routeHints.test(answerWithoutTimeOfDay))) return undefined;
   }
   return messages[request.language];
 }

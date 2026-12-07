@@ -1,0 +1,25 @@
+{
+  "androidRevision": "1bcae4ad54aac54bf81a5c284c1a839451c22b28",
+  "installedApkSha256": "d15528de39d7fc75a48b31f56082cd1b51045568174d0765a9da6e8d66f27a7c",
+  "profileQuestion": "Cum ma cheama?",
+  "before": "Asked for the name although it was already saved in the profile",
+  "after": {"savedNameUsedWithoutReentry": true, "firstNativeAudioMs": 1510},
+  "androidPermissionsPreserved": true,
+  "firstInstallTimePreserved": true,
+  "appDataCleared": false,
+  "mapsOpeningDemonstratedOnPhone": true,
+  "trafficIntermediateRetest": {
+    "firstNativeAudioMs": 4371,
+    "modelMs": 4042,
+    "localClarificationPathUsed": false,
+    "finding": "The forecast phrase spre seara was conservatively treated as an itinerary hint. This measurement is not proof of the local optimization."
+  },
+  "temporalFollowup": {
+    "failingRegressionReproduced": true,
+    "afterFixSuitesPassed": 4,
+    "afterFixTestsPassed": 74,
+    "actualItineraryPreserved": true,
+    "physicalFinalTrafficRetest": "PENDING_DEPLOYMENT"
+  },
+  "scope": "Typed requests with real native TTS on the phone; no STT, Bluetooth, hands-free or live selected-route certification"
+}
