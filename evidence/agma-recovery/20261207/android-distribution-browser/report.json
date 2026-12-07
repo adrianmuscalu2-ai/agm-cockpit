@@ -1,0 +1,17 @@
+{
+  "scope": "LOCAL_STATIC_DISTRIBUTION_PAGE_NO_PHONE",
+  "status": "PASS",
+  "viewports": [
+    {
+      "width": 412,
+      "height": 915,
+      "status": "PASS"
+    },
+    {
+      "width": 1280,
+      "height": 900,
+      "status": "PASS"
+    }
+  ],
+  "at": "2026-12-07T14:05:35.803Z"
+}

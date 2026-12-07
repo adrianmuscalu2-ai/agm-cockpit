@@ -1,0 +1,11 @@
+{
+  "scope": "BUILT_WEB_PROFILE_SYNTHETIC_ISOLATED_NO_PHONE",
+  "status": "PASS",
+  "checks": [
+    "Browser does not claim native app access is functional",
+    "Individual revocation preserves another application grant",
+    "Revocation persists across page/session reconstruction"
+  ],
+  "errors": [],
+  "at": "2026-12-07T14:01:36.399Z"
+}
