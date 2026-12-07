@@ -1,0 +1,14 @@
+{
+  "scope": "TARGETED_API_TRAFFIC_CLARIFICATION",
+  "before": {"regression": "Standalone Romanian missing-route request unnecessarily required provider configuration", "result": "FAIL reproduced before correction"},
+  "after": {
+    "trafficAndContinuity": {"suitesPassed": 4, "testsPassed": 73},
+    "assistantProfilePlanningAndFinalClarificationTests": {"suitesPassed": 4, "testsPassed": 59},
+    "suiteCountsOverlap": true,
+    "apiBuild": "PASS",
+    "changedSourceLint": "PASS"
+  },
+  "preserved": ["Premium entitlement", "Selected route live adapter and freshness checks", "Saved plan authorization", "Tenant and user conversation boundary", "Contextual path for explicit, remembered or operational itineraries", "Language segments for native speech", "No fabricated traffic observation"],
+  "physicalAfterValidation": "PENDING_DEPLOYMENT_AND_UNLOCK",
+  "androidUpdateRequired": false
+}

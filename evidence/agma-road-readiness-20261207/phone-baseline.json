@@ -1,0 +1,35 @@
+{
+  "scope": "REAL_PHONE_TYPED_INPUT_AND_NATIVE_TTS",
+  "revision": "61f54d4eb6df254b50d1087a69519f7b63b12055",
+  "apkSha256": "9be9cbd90bc67a8087e06d44e343fd24ad96917500b19bb62fa33b128df4e880",
+  "cases": [
+    {
+      "case": "weather",
+      "question": "Cum va fi vremea maine in Berlin?",
+      "observedAnswer": "Forecast for Berlin tomorrow: approximately 0–7 °C, possible morning rain, clearer afternoon, cloudy evening.",
+      "firstAudioMs": 4117,
+      "ttsStartupMs": 458
+    },
+    {
+      "case": "address",
+      "question": "Care este adresa Berlin Hauptbahnhof?",
+      "observedAnswer": "Adresa Berlin Hauptbahnhof este Europaplatz 1, 10557 Berlin.",
+      "firstAudioMs": 4590,
+      "ttsStartupMs": 105
+    },
+    {
+      "case": "traffic",
+      "question": "Cum este traficul pe traseul meu?",
+      "observedAnswer": "Asked for departure and destination, retaining the previous mention of Berlin Hauptbahnhof.",
+      "firstAudioMs": 20724,
+      "ttsStartupMs": 90
+    }
+  ],
+  "limitations": [
+    "No speech-recognition input in these probes",
+    "No Bluetooth or hands-free validation",
+    "No selected route; traffic probe validated clarification, not live road conditions",
+    "Forecast was observed, not independently reverified"
+  ],
+  "dataProtection": "No uninstall, app data clearing, permission changes or external messages during these probes"
+}

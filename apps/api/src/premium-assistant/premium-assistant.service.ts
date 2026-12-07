@@ -4,6 +4,7 @@ import { explicitFrenchLiveLookup, liveSearchText } from './live-search-language
 import { languageContextInstruction, segmentResponseInstruction, segmentResponseFormat, parseLanguageSegments } from './language-context';
 import { LiveAdapterService } from '../live-adapters/live-adapter.service';
 import {answerDriverTraffic,isSelectedRouteTrafficQuestion} from './driver-traffic-answer';
+import { missingTrafficRouteClarification } from './driver-traffic-clarification';
 import { CalendarLibrarianService } from '../personal-calendar/calendar-librarian.service';
 import { conversationPlanningOnly } from './conversation-mode';
 import { assistantActionReview } from '@agm/shared';
@@ -118,6 +119,16 @@ export class PremiumAssistantService {
       status: conversationContext.length ? 'RESTORED' : request.history?.length ? 'UNAVAILABLE' : 'NEW',
       persistence: 'EPHEMERAL', ttlSeconds: 1800,
     };
+    const missingRoute = missingTrafficRouteClarification(request, conversationContext, conversation.status);
+    if (missingRoute) {
+      const elapsed = Date.now() - serverStartedAt;
+      const result = responseValue({text: missingRoute, kind: 'clarification', provider: 'agm', moduleId: request.moduleId, contextRefs: [], trace: emptyTrace([], 'NO_VERIFIED_SOURCES', new Date()), cacheDisposition: 'MISS', cacheTtlSeconds: 0, timing: {timeToFirstTokenMs: 0, orchestratorMs: elapsed, modelMs: 0, answerCompleteMs: elapsed, serverTotalMs: elapsed, sourceResolutionMs: 0}});
+      result.conversation = conversation;
+      if (request.languageContext) result.languageSegments = [{role: 'explanation', language: request.languageContext.conversationLanguage, text: missingRoute}];
+      this.continuity.remember(boundary, conversationContext, request.confirmedText, result.text, request.history);
+      await this.recordUsage(user, 'TRAFFIC_ROUTE_CLARIFICATION', serverStartedAt);
+      return result;
+    }
     const planningOnly = conversationPlanningOnly(request.confirmedText, savedPlan ? [...conversationContext, {role: 'user' as const, text: 'Plan personal: ' + savedPlan.goal}] : conversationContext);
     const actionsEnabled = request.surface === 'ANDROID' && request.actionProtocol === 'agma.actions.v1';
     const actionToolsEnabled = actionsEnabled && !planningOnly;
