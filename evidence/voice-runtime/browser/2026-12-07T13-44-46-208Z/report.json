@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "runId": "2026-12-07T13-44-46-208Z",
+  "runner": "Controlled AGM Playwright/Chromium",
+  "status": "PASS",
+  "results": [
+    {
+      "id": "model-request-preemption",
+      "status": "PASS",
+      "staleResponseAbsent": true,
+      "newestResponseVisible": true,
+      "priorRequestFailed": true,
+      "cancelLatencyMs": 0
+    },
+    {
+      "id": "audio-output-preemption",
+      "status": "PASS",
+      "oldAudioStopped": true,
+      "activeAudio": "RASPUNS FINAL PATRU",
+      "activeAudioCount": 1,
+      "state": "SPEAKING",
+      "latency": "MIC→speech — ms · VAD — ms · STT — ms · orchestrator 7 ms · model 40 ms · context — ms · services — ms · client/transport 80 ms · TTS→audio 16 ms · transcript→audio 145 ms · MIC→audio — ms",
+      "telemetry": {
+        "cycleId": "a6f322a9-f5e1-4c07-8cbb-586ec5f16d45",
+        "listeningStartedAt": 6089,
+        "finalTranscriptAt": 6089,
+        "nativeTiming": {
+          "manualInputMs": 0
+        },
+        "engineRequestAt": 6090.299999952316,
+        "engineResponseAt": 6216.799999952316,
+        "engineLatencyMs": 127,
+        "serverTiming": {
+          "timeToFirstTokenMs": 40,
+          "orchestratorMs": 7,
+          "modelMs": 40,
+          "answerCompleteMs": 47,
+          "serverTotalMs": 47,
+          "sourceResolutionMs": 0
+        },
+        "networkLatencyMs": 80,
+        "ttsRequestedAt": 6217.700000047684,
+        "transcriptToTtsMs": 129,
+        "audioStartedAt": 6233.899999856949,
+        "ttsStartedAt": 6233.899999856949,
+        "ttsRequestToAudioStartMs": 16,
+        "transcriptToAudioStartMs": 145
+      }
+    },
+    {
+      "id": "expired-session-recovery",
+      "status": "PASS",
+      "voiceAuthRefreshes": 1,
+      "priorAccessPageRefreshes": 1,
+      "privateScopeRequired": true
+    }
+  ],
+  "browserContract": {
+    "plugin": "PASS",
+    "integratedControl": "PLATFORM LIMITATION / OPTIONAL EVIDENCE UNAVAILABLE",
+    "session": "PASS",
+    "target": "PASS"
+  },
+  "target": "http://127.0.0.1:55043",
+  "revision": "ebfb98c554144a272f20244ea4a88746f7699ea1",
+  "worktreeChanges": [
+    "M apps/api/src/premium-assistant/premium-assistant.contract.ts",
+    " M apps/api/src/premium-assistant/premium-assistant.service.ts",
+    " M apps/web/scripts/test-application-access-policy.ts",
+    " M apps/web/scripts/test-premium-assistant-client.ts",
+    " M apps/web/scripts/test-premium-assistant-grounding.ts",
+    " M apps/web/scripts/test-premium-voice-session.ts",
+    " M apps/web/src/android-action-layer/android-action.executor.ts",
+    " M apps/web/src/application-access/application-access.policy.ts",
+    " M apps/web/src/application-access/application-access.types.ts",
+    " M apps/web/src/application-access/profile-conversation-context.ts",
+    " M apps/web/src/main.ts",
+    " M apps/web/src/premium-voice-shell/driver-live.ts",
+    " M apps/web/src/premium-voice-shell/premium-assistant-grounding.ts",
+    " M apps/web/src/premium-voice-shell/premium-assistant.client.ts",
+    " M apps/web/src/premium-voice-shell/premium-assistant.runtime.ts",
+    " M apps/web/src/premium-voice-shell/voice-session.ts",
+    " M scripts/validate-voice-turn-runtime-browser.mjs",
+    "?? apps/api/src/premium-assistant/provider-weather-evidence.ts",
+    "?? apps/api/test/provider-weather-evidence.spec.ts",
+    "?? apps/web/src/application-access/application-access-status.i18n.ts",
+    "?? apps/web/src/application-access/application-access.effective.ts",
+    "?? apps/web/src/premium-voice-shell/authenticated-feature.ts",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-14-03-027Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-29-08-844Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-31-04-992Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-33-43-274Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-36-18-771Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-38-27-555Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-42-00-721Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-44-11-805Z/",
+    "?? evidence/voice-runtime/browser/2026-12-07T13-44-46-208Z/",
+    "?? scripts/agma-production-latency-readonly.cjs",
+    "?? scripts/agma-provider-diagnostic.cjs",
+    "?? scripts/verify-agma-live-evidence-replay.mts"
+  ],
+  "builtIndexSha256": "b9b962746d514a6c9e010eb4416034b18a94c440b17139ffff29fca42ee70ec6",
+  "finishedAt": "2026-12-07T13:44:55.098Z",
+  "assistantRequests": [
+    {
+      "text": "PRIMA întrebare lentă",
+      "receivedAt": 1796651089596,
+      "status": "FULFILLED",
+      "finishedAt": 1796651091202
+    },
+    {
+      "text": "A DOUA întrebare prioritară",
+      "receivedAt": 1796651089835,
+      "status": "FULFILLED",
+      "finishedAt": 1796651089933
+    },
+    {
+      "text": "TREIA întrebare pentru audio",
+      "receivedAt": 1796651092391,
+      "status": "FULFILLED",
+      "finishedAt": 1796651092462
+    },
+    {
+      "text": "A PATRA întrebare finală",
+      "receivedAt": 1796651092830,
+      "status": "FULFILLED",
+      "finishedAt": 1796651093043
+    }
+  ],
+  "failedAssistantRequests": [
+    {
+      "text": "{\"productId\":\"agm-cockpit\",\"moduleId\":\"premium-cockpit\",\"language\":\"ro\",\"languageContext\":{\"version\":1,\"uiLanguage\":\"ro\",\"conversationLanguage\":\"ro\",\"documentLanguage\":\"und\",\"interlocutorLanguage\":\"und\",\"operationalLanguage\":\"ro\"},\"confirmedText\":\"PRIMA întrebare lentă\",\"surface\":\"BROWSER\",\"history\":[]}",
+      "failure": {
+        "errorText": "net::ERR_ABORTED"
+      }
+    }
+  ],
+  "console": [
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "warning",
+      "text": "Capacitor plugin \"AgmCapability\" already registered. Cannot register plugins twice."
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    }
+  ]
+}

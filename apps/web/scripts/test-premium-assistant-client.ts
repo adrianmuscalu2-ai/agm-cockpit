@@ -95,3 +95,51 @@ const unsafe = createPremiumAssistantClient({ apiBaseUrl:'/api/v1', sessionStora
 await assert.rejects(() => unsafe.respond(request), (error) => error instanceof PremiumAssistantClientError && error.reason === 'invalid-response');
 console.log('Premium assistant client: automatic session renewal, auth/read-only/v1+v2 compatibility and async source trace validation PASS');
 
+let capabilityAttempts=0;
+const discoveredBodies: any[]=[];
+const stages: any[]=[];
+const recovering=createPremiumAssistantClient({apiBaseUrl:'/api/v1',sessionStorage:{getItem:()=> 'token'},onTiming:value=>stages.push(value),fetch:(async(url,init)=>{
+ if(String(url).endsWith('/capabilities')){
+  capabilityAttempts++;
+  return capabilityAttempts===1 ? new Response('{}',{status:503}) : new Response(JSON.stringify({data:{actionProtocol:'agma.actions.v1'}}));
+ }
+ discoveredBodies.push(JSON.parse(String(init?.body)));
+ return new Response(JSON.stringify({data:answer}));
+}) as typeof fetch});
+for(let i=0;i<3;i++)await recovering.respond({...request,actionProtocol:'agma.actions.v1'});
+assert.equal(capabilityAttempts,2,'A transient error retries next turn; proven capability is reused.');
+assert.equal(discoveredBodies[0].actionProtocol,undefined);
+assert.equal(discoveredBodies[1].actionProtocol,'agma.actions.v1');
+assert.equal(discoveredBodies[2].actionProtocol,'agma.actions.v1');
+assert.equal(stages.filter(s=>s.stage==='CAPABILITY_DISCOVERY').length,2);
+assert.equal(stages.filter(s=>s.stage==='ASSISTANT_REQUEST').length,3);
+assert.ok(stages.every(s=>Number.isFinite(s.roundTripMs)&&s.roundTripMs>=0));
+
+let finishRefresh!: (value:Response)=>void;
+let unwantedRequests=0;
+const memory=new Map<string,string>();
+const interrupted=createPremiumAssistantClient({apiBaseUrl:'/api/v1',sessionStorage:{getItem:k=>memory.get(k)??null,setItem:(k,v)=>void memory.set(k,v)},fetch:(async(url)=>{
+ if(String(url).endsWith('/auth/refresh'))return new Promise<Response>(resolve=>{finishRefresh=resolve;});
+ unwantedRequests++;
+ return new Response(JSON.stringify({data:answer}));
+}) as typeof fetch});
+const cancellation=new AbortController();
+const aborted=interrupted.respond(request,{signal:cancellation.signal});
+cancellation.abort();
+await assert.rejects(aborted,(error:any)=>error.name==='AbortError');
+finishRefresh(new Response(JSON.stringify({data:{accessToken:'renewed'}})));
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(unwantedRequests,0,'Cancelled turn must not send a model request after shared auth completes.');
+console.log('Transient capability recovery, request-stage timings and cancellation during refresh: PASS');
+
+const continuityBodies:any[]=[];
+const continuityClient=createPremiumAssistantClient({apiBaseUrl:'/api/v1',sessionStorage:{getItem:()=> 'token'},fetch:(async(_url,init)=>{
+ continuityBodies.push(JSON.parse(String(init?.body)));
+ return new Response(JSON.stringify({data:{...answer,conversation:{status:'RESTORED',persistence:'EPHEMERAL',ttlSeconds:1800}}}));
+}) as typeof fetch});
+await continuityClient.respond(request);
+await continuityClient.respond({...request,confirmedText:'Și mâine?',history:[{role:'user',text:'Cât e ceasul?'},{role:'assistant',text:'Răspuns local.'}]});
+assert.deepEqual(continuityBodies[1].history,[{role:'user',text:request.confirmedText},{role:'assistant',text:answer.text}]);
+assert.equal(continuityBodies[1].actionProtocol,undefined,'Conversation repair must not grant action capabilities.');
+console.log('Server-observed conversation survives local interludes on Browser and action fallback: PASS');
+

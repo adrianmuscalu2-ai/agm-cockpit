@@ -2,6 +2,9 @@ import { readLanguageContext, saveLanguageContext, clearLanguageContext, languag
 import { version as packageVersion } from '../package.json';
 import { shellContinuationCopy } from './i18n/shell-continuation-copy';
 import { applicationAccessText } from './application-access/application-access.i18n';
+import { applicationAccessStatusText } from './application-access/application-access-status.i18n';
+import { effectiveApplicationAccess, changeApplicationEnabled, changeApplicationGrant } from './application-access/application-access.effective';
+import { readAndroidActionReceipts } from './android-action-layer/android-action.executor';
 import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { copyPlainText } from './platform/clipboard';
@@ -2127,7 +2130,7 @@ function renderProfile() {
               : state.profile.applicationAccess.entries.map((entry) => `
                 <article class="application-access-card" data-package="${escapeHtml(entry.packageName)}">
                   <header>${entry.iconUri ? `<img class="application-access-icon" src="${escapeHtml(entry.iconUri)}" alt="" />` : '<span class="application-access-icon application-access-icon-placeholder" aria-hidden="true">APP</span>'}<strong>${escapeHtml(entry.appName)}</strong><code>${escapeHtml(entry.packageName)}</code></header>
-                  <p class="application-access-state">${escapeHtml(applicationAccessText(language, entry.safetyClass === 'HARD_BLOCKED' ? 'Excluded sensitive application' : entry.enabled ? 'Enabled by you' : 'Access disabled'))}</p>
+                  <p class="application-access-state">${escapeHtml(applicationAccessText(language, 'Open application'))}: ${escapeHtml(applicationAccessStatusText(language,effectiveApplicationAccess(entry,'OPEN_APP',state.profile.applicationAccess,{android:Capacitor.getPlatform()==='android',receipts:readAndroidActionReceipts()}).status))}</p>
                   <label><span>${escapeHtml(applicationAccessText(language, 'AGMa access'))}</span><input type="checkbox" data-app-enabled="${escapeHtml(entry.packageName)}" ${entry.enabled ? 'checked' : ''} ${entry.safetyClass === 'HARD_BLOCKED' ? 'disabled' : ''} /></label>
                   <label><span>${escapeHtml(shellContinuationCopy[language].sensitive)}</span><input type="checkbox" data-app-sensitive="${escapeHtml(entry.packageName)}" ${entry.sensitive ? 'checked' : ''} /></label>
                   <div class="application-access-capabilities">
@@ -3957,10 +3960,15 @@ function bindProfile() {
     if(!discovered.length && status)status.textContent=applicationAccessText(uiLanguage(),'Open the updated Android app to discover installed applications.');
     const existing = new Set(state.profile.applicationAccess.entries.map((entry) => entry.packageName));
     const additions = discovered.filter((entry) => !existing.has(entry.packageName)).map((entry) => discoveredApplication(entry));
-    if (additions.length === 0) return;
+    if (discovered.length === 0) return;
+    // Refresh installed identity without replacing the user's saved grants.
+    const refreshed=state.profile.applicationAccess.entries.map(entry=>{
+      const current=discovered.find(app=>app.packageName===entry.packageName);
+      return current?{...entry,appName:current.appName,availability:current.availability,iconUri:current.iconUri??entry.iconUri}:entry;
+    });
     state.profile = persistApplicationAccess({
       ...state.profile,
-      applicationAccess: { ...state.profile.applicationAccess, entries: [...state.profile.applicationAccess.entries, ...additions] },
+      applicationAccess: { ...state.profile.applicationAccess, entries: [...refreshed, ...additions] },
     });
     render();
   });
@@ -3994,7 +4002,7 @@ function bindProfile() {
     control.addEventListener('change', () => {
       const packageName = control.dataset.appEnabled;
       if (!packageName) return;
-      state.profile = saveApplicationAccessEntry(packageName, (entry) => ({ ...entry, enabled: control.checked, state: control.checked ? 'ON' : 'OFF' }));
+      state.profile = saveApplicationAccessEntry(packageName, (entry) => changeApplicationEnabled(entry,control.checked));
       render();
     });
   });
@@ -4004,11 +4012,7 @@ function bindProfile() {
       const packageName = control.dataset.appAction;
       const action = control.dataset.action as ApplicationAction | undefined;
       if (!packageName || !action) return;
-      state.profile = saveApplicationAccessEntry(packageName, (entry) => ({
-        ...entry,
-        allowedActions: control.checked ? [...new Set([...entry.allowedActions, action])] : entry.allowedActions.filter((item) => item !== action),
-        state: entry.enabled ? 'ON' : 'OFF',
-      }));
+      state.profile = saveApplicationAccessEntry(packageName, (entry) => changeApplicationGrant(entry,action,control.checked));
       render();
     });
   });

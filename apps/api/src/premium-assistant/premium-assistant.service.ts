@@ -1,3 +1,4 @@
+import { weatherToolEvidence, weatherSourceReferences, type WeatherToolEvidence } from './provider-weather-evidence';
 import { localLanguageMessage, clarificationLanguageMessage } from './local-language-messages';
 import { explicitFrenchLiveLookup, liveSearchText } from './live-search-language';
 import { languageContextInstruction, segmentResponseInstruction, segmentResponseFormat, parseLanguageSegments } from './language-context';
@@ -49,7 +50,7 @@ import {
 } from './shared-archive-library.resolver';
 
 type OpenAiPayload = { status?: string; output_text?: string; output?: Array<{ type?: string; name?: string; arguments?: string; content?: Array<{ text?: string; annotations?: unknown[] }> }> };
-type ProviderResult = { actionOutput?: unknown; text?: string; timeToFirstTokenMs: number; completedMs: number; citations: Array<{ url: string; title?: string }> };
+type ProviderResult = { weatherEvidence: WeatherToolEvidence[]; actionOutput?: unknown; text?: string; timeToFirstTokenMs: number; completedMs: number; citations: Array<{ url: string; title?: string }> };
 type GmailGuardianTrace = { decision: 'APPROVED' | 'DENIED' | 'NOT_PROVEN'; authorityGranted: boolean; evidenceId: string; correlationId: string; reasonCode: string };
 const explicitReplyPrefix = /^(?:mesaj|message|nachricht|r[ăa]spuns|reply|antwort)\s*:\s*/iu;
 
@@ -72,6 +73,14 @@ export class PremiumAssistantService {
   ) {}
 
   async respond(user: RequestContext, request: PremiumAssistantRequestDto): Promise<PremiumAssistantResponse> {
+    const started = Date.now();
+    const stages = { contextRecoveryMs: 0, serviceQueryMs: 0 };
+    const response = await this.respondWithTiming(user, request, stages);
+    response.timing = { ...response.timing, ...stages, serverTotalMs: Date.now() - started };
+    return response;
+  }
+
+  private async respondWithTiming(user: RequestContext, request: PremiumAssistantRequestDto, stages: {contextRecoveryMs:number;serviceQueryMs:number}): Promise<PremiumAssistantResponse> {
     const serverStartedAt = Date.now();
     if(request.languageContext && request.language!==request.languageContext.conversationLanguage)throw new BadRequestException('LANGUAGE_CONTEXT_MISMATCH');
     if (!user.roles.includes(PREMIUM_ASSISTANT_CONTRACT.requiredRole)) throw new ForbiddenException('Premium entitlement required.');
@@ -90,7 +99,9 @@ export class PremiumAssistantService {
       );
     }
     if(request.selectedTrafficRoute && isSelectedRouteTrafficQuestion(request.confirmedText)) {
+      const serviceStarted = Date.now();
       const answer=await answerDriverTraffic(this.liveAdapters,user,request.selectedTrafficRoute,request.language);
+      stages.serviceQueryMs += Date.now() - serviceStarted;
       const now=new Date(),elapsed=Date.now()-serverStartedAt;
       const state=answer.sources.length?'READY':'NO_VERIFIED_SOURCES';
       const trace=this.knowledge?.createTrace(answer.sources,state,user.companyId,now)??emptyTrace(answer.sources,state,now);
@@ -98,9 +109,11 @@ export class PremiumAssistantService {
     }
     if (request.savedPlanId && !this.personalPlans) throw new ServiceUnavailableException('PERSONAL_PLAN_STORE_UNAVAILABLE');
     // Re-read authorization and deletion on every request, even if the process has warm context.
+    const contextStarted = Date.now();
     const savedPlan = request.savedPlanId ? await this.personalPlans!.resume(user, request.savedPlanId, request) : undefined;
     const boundary = { companyId: user.companyId, userId: user.userId, moduleId: request.moduleId, tripId: request.tripId, operationalCaseId: request.operationalCaseId, situationId: request.situationId, savedPlanId: request.savedPlanId };
     const conversationContext = this.continuity.restore(boundary, request.history ?? []);
+    stages.contextRecoveryMs = Date.now() - contextStarted;
     const conversation: NonNullable<PremiumAssistantResponse['conversation']> = {
       status: conversationContext.length ? 'RESTORED' : request.history?.length ? 'UNAVAILABLE' : 'NEW',
       persistence: 'EPHEMERAL', ttlSeconds: 1800,
@@ -110,6 +123,7 @@ export class PremiumAssistantService {
     const actionToolsEnabled = actionsEnabled && !planningOnly;
     const thinking = assistantThinkingProfile({ ...request, history: conversationContext.length ? conversationContext : request.history });
     const presentation = { preserveTimeline: Boolean(savedPlan) || thinking.planning || isPersonalOrganizationRequest(request.confirmedText) };
+    const servicesStarted = Date.now();
     const libraryPackage = await new PremiumAssistantLibraryService(this.gmail, this.guardian, this.translation, undefined, this.archive).resolve(user, request);
     const calendarMention = (text: string) => /\b(calendar(?:ul|ului)?|agenda|termine?|schedule)\b/i.test(text.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
     const calendarRequested = calendarMention(request.confirmedText) || isPersonalOrganizationRequest(request.confirmedText) || (conversationContext.slice(-4).some(turn => turn.role === 'user' && calendarMention(turn.text)) && /\b(maine|azi|astazi|ieri|tomorrow|today|morgen|heute|atunci|then)\b/i.test(request.confirmedText.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
@@ -120,6 +134,7 @@ export class PremiumAssistantService {
       try { if (!this.calendar) throw new Error('CALENDAR_UNAVAILABLE'); const listing = await this.calendar.list(user, range); personalCalendar = { status: 'VERIFIED_READ', ...listing, events: listing.events.map(event => ({id:event.id,title:event.title,startAt:event.startAt,endAt:event.endAt,timeZone:event.timeZone})) }; }
       catch { personalCalendar = { status: 'UNAVAILABLE', range }; }
     }
+    stages.serviceQueryMs += Date.now() - servicesStarted;
     const libraryResponse = await this.respondFromLibraries(user, request, serverStartedAt, libraryPackage, planningOnly);
     if (libraryResponse && (!(personalCalendar || savedPlan) || ['BLOCKED','CLARIFICATION_REQUIRED'].includes(libraryPackage.status))) return libraryResponse;
     const apiKey = this.config.get<string>('OPENAI_API_KEY');
@@ -233,15 +248,15 @@ export class PremiumAssistantService {
       throw new ServiceUnavailableException('Assistant response unavailable.');
     }
     const segmented = request.languageContext ? parseLanguageSegments(provider.text,request.languageContext) : undefined;
-    const userText = resolution.requiresLiveSearch && provider.citations.length === 0
+    const observedAt = new Date();
+    const liveSources = [...provider.citations.map((citation) => liveSourceReference({ ...citation, observedAt })), ...weatherSourceReferences(request.confirmedText, provider.weatherEvidence, observedAt)];
+    const userText = resolution.requiresLiveSearch && liveSources.length === 0
       ? unverifiedLiveAnswer(request.language)
       : composeUserAnswer(segmented?.text ?? provider.text, presentation);
     if (!userText) {
       await this.recordUsage(user, 'EMPTY_RESPONSE', serverStartedAt, 'COMPOSITION_EMPTY');
       throw new ServiceUnavailableException('Assistant response unavailable.');
     }
-    const observedAt = new Date();
-    const liveSources = provider.citations.map((citation) => liveSourceReference({ ...citation, observedAt }));
     const sources = [...resolution.sources, ...liveSources];
     const traceStatus: AssistantSourceTrace['status'] = resolution.requiresLiveSearch && liveSources.length === 0
       ? 'LIVE_VERIFICATION_IN_PROGRESS'
@@ -267,7 +282,7 @@ export class PremiumAssistantService {
     });
     if(segmented){
       result.speechUnavailable=segmented.speechUnavailable;
-      if(segmented.segments && !(resolution.requiresLiveSearch && provider.citations.length===0)){
+      if(segmented.segments && !(resolution.requiresLiveSearch && liveSources.length===0)){
         const segments=segmented.segments.map(segment=>({...segment,text:composeUserAnswer(segment.text,presentation)}));
         if(segments.every(segment=>Boolean(segment.text))){result.languageSegments=segments;result.text=segments.map(segment=>segment.text).join('\n\n');}
         else result.speechUnavailable=true;
@@ -470,7 +485,7 @@ async function readProviderResult(response: Response, startedAt: number): Promis
     const payload = await response.json() as OpenAiPayload;
     if (payload.status === 'incomplete' || payload.status === 'failed') throw new ServiceUnavailableException('Assistant response incomplete.');
     const completedMs = Date.now() - startedAt;
-    return { actionOutput: payload.output, text: extractText(payload), timeToFirstTokenMs: completedMs, completedMs, citations: extractCitations(payload) };
+    return { actionOutput: payload.output, text: extractText(payload), timeToFirstTokenMs: completedMs, completedMs, citations: extractCitations(payload), weatherEvidence: weatherToolEvidence(payload) };
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -480,6 +495,7 @@ async function readProviderResult(response: Response, startedAt: number): Promis
   let completed = false;
   let actionOutput: unknown;
   const citations: Array<{ url: string; title?: string }> = [];
+  const weatherEvidence: WeatherToolEvidence[] = [];
   while (true) {
     const chunk = await reader.read();
     if (chunk.done) break;
@@ -502,13 +518,14 @@ async function readProviderResult(response: Response, startedAt: number): Promis
         text += event.delta;
       }
       citations.push(...extractCitations(event));
+      weatherEvidence.push(...weatherToolEvidence(event));
       if (!text && event.type === 'response.completed' && event.response) text = extractText(event.response as OpenAiPayload) ?? '';
     }
   }
   reader.releaseLock();
   if (!completed) throw new ServiceUnavailableException('Assistant response incomplete.');
   const completedMs = Date.now() - startedAt;
-  return { actionOutput, text: text.trim() || undefined, timeToFirstTokenMs: firstTokenAt ? firstTokenAt - startedAt : completedMs, completedMs, citations: uniqueCitations(citations) };
+  return { actionOutput, text: text.trim() || undefined, timeToFirstTokenMs: firstTokenAt ? firstTokenAt - startedAt : completedMs, completedMs, citations: uniqueCitations(citations), weatherEvidence };
 }
 
 function baseSystemInstruction(language: string) {

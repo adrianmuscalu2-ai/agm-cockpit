@@ -62,6 +62,8 @@ export type PremiumAssistantClientResponse = {
   cache: { disposition: 'HIT' | 'MISS'; ttlSeconds: number };
   externalEffectPerformed: false;
   timing: {
+    contextRecoveryMs?: number;
+    serviceQueryMs?: number;
     timeToFirstTokenMs: number;
     orchestratorMs: number;
     modelMs: number;
@@ -104,10 +106,17 @@ export type AssistantSourceTrace = {
   sources: readonly AssistantSourceReference[];
 };
 
+export type AssistantRequestTiming = {
+  stage: 'AUTH_REFRESH' | 'CAPABILITY_DISCOVERY' | 'ASSISTANT_REQUEST' | 'SERVICE_REQUEST';
+  roundTripMs: number;
+  status?: number;
+};
+
 export function createPremiumAssistantClient(input: {
   apiBaseUrl: string;
   fetch: typeof fetch;
   sessionStorage: Pick<Storage, 'getItem'> & Partial<Pick<Storage, 'setItem' | 'removeItem'>>;
+  onTiming?: (timing: AssistantRequestTiming) => void;
 }) {
   const baseUrl = input.apiBaseUrl.trim().replace(/\/$/, '');
   let refreshPromise: Promise<string | null> | null = null;
@@ -148,12 +157,14 @@ export function createPremiumAssistantClient(input: {
       if (request.actionProtocol) {
         if (actionProtocolAvailable === undefined) {
           try {
-            const capabilities = await fetchWithAutomaticRefresh(`${baseUrl}/premium-assistant/capabilities`, { method: 'GET', signal: options.signal });
+            const signal = AbortSignal.any([AbortSignal.timeout(3_000), ...(options.signal ? [options.signal] : [])]);
+            const capabilities = await fetchWithAutomaticRefresh(`${baseUrl}/premium-assistant/capabilities`, { method: 'GET', signal });
             const data = capabilities.ok ? (await capabilities.json()).data : null;
-            actionProtocolAvailable = data?.actionProtocol === 'agma.actions.v1';
+            if (capabilities.ok || capabilities.status === 404) actionProtocolAvailable = data?.actionProtocol === 'agma.actions.v1';
           } catch (error) {
             if (options.signal?.aborted) throw error;
-            actionProtocolAvailable = false;
+            // A transient outage is not evidence that the server lacks actions.
+            // Fall back for this turn and discover again on the next request.
           }
         }
         if (!actionProtocolAvailable) {
@@ -163,7 +174,9 @@ export function createPremiumAssistantClient(input: {
           delete outbound.deviceTimeZone;
         }
       }
-      if (outbound.actionProtocol) outbound = { ...outbound, history: cursor.historyFor(outbound, input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY)) };
+      // Continuity is independent of Android action availability. Keep the
+      // server-observed cursor through local replies and temporary action fallback.
+      outbound = { ...outbound, history: cursor.historyFor(outbound, input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY)) };
       let response: Response;
       try {
         response = await fetchWithAutomaticRefresh(`${baseUrl}/premium-assistant/respond`, {
@@ -187,7 +200,7 @@ export function createPremiumAssistantClient(input: {
       if (!value || !['premium-assistant.v1', 'premium-assistant.v2'].includes(value.contractVersion) || value.externalEffectPerformed !== false || !value.text?.trim() || !value.sourceTrace?.traceId) {
         throw new PremiumAssistantClientError('invalid-response');
       }
-      if (outbound.actionProtocol && value.conversation?.persistence === 'EPHEMERAL' && !value.actionContext && value.toolTrace?.tool !== 'gmail-inbox') {
+      if (value.conversation?.persistence === 'EPHEMERAL' && !value.actionContext && value.toolTrace?.tool !== 'gmail-inbox') {
         cursor.remember(outbound, value.text, input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY));
       }
       if(value.languageSegments && (!request.languageContext||!validLanguageSegments(value.languageSegments,value.text,request.languageContext))){delete value.languageSegments;value.speechUnavailable=true;}
@@ -227,12 +240,15 @@ export function createPremiumAssistantClient(input: {
   }
 
   async function fetchWithAutomaticRefresh(url: string, init: RequestInit) {
+    init.signal?.throwIfAborted();
     let token = input.sessionStorage.getItem(USER_ACCESS_TOKEN_KEY);
-    if (!token) token = await refreshAccessToken();
+    if (!token) token = await abortable(refreshAccessToken(), init.signal);
+    init.signal?.throwIfAborted();
     if (!token) throw new PremiumAssistantClientError('authentication-required');
     let response = await fetchWithToken(url, token, init);
     if (response.status !== 401) return response;
-    token = await refreshAccessToken(true);
+    token = await abortable(refreshAccessToken(true), init.signal);
+    init.signal?.throwIfAborted();
     if (!token) return response;
     response = await fetchWithToken(url, token, init);
     return response;
@@ -241,7 +257,17 @@ export function createPremiumAssistantClient(input: {
   function fetchWithToken(url: string, token: string, init: RequestInit) {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
-    return input.fetch(url, { ...init, credentials: 'include', headers });
+    return measuredFetch(url, { ...init, credentials: 'include', headers });
+  }
+
+  async function measuredFetch(url: string, init: RequestInit) {
+    const started = performance.now();
+    let status: number | undefined;
+    try { const response = await input.fetch(url, init); status = response.status; return response; }
+    finally {
+      const stage = url.endsWith('/auth/refresh') ? 'AUTH_REFRESH' : url.endsWith('/premium-assistant/capabilities') ? 'CAPABILITY_DISCOVERY' : url.endsWith('/premium-assistant/respond') ? 'ASSISTANT_REQUEST' : 'SERVICE_REQUEST';
+      try { input.onTiming?.({stage, roundTripMs: Math.round(performance.now()-started), status}); } catch { /* telemetry cannot break a request */ }
+    }
   }
 
   async function refreshAccessToken(force = false) {
@@ -252,10 +278,11 @@ export function createPremiumAssistantClient(input: {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           let response: Response;
           try {
-            response = await input.fetch(`${baseUrl}/auth/refresh`, {
+            response = await measuredFetch(`${baseUrl}/auth/refresh`, {
               method: 'POST',
               credentials: 'include',
               headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(8_000),
             });
           } catch {
             throw new PremiumAssistantClientError('network');
@@ -296,6 +323,17 @@ function isPlan(value: unknown): value is PersonalPlan {
 
 function delay(milliseconds: number) {
   return new Promise<void>((resolve) => globalThis.setTimeout(resolve, milliseconds));
+}
+
+// A caller may cancel without cancelling a shared session refresh for other callers.
+function abortable<T>(operation: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return operation;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, {once:true});
+  });
 }
 
 export class PremiumAssistantClientError extends Error {

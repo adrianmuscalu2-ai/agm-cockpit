@@ -18,3 +18,17 @@ for (const query of ['Cere asistentului telefonului un numar pentru tractare', '
  assert.notEqual(enforceVerifiedContactBoundary(query, fabricated, 'en'), fabricated);
 }
 console.log('Phone-assistant disambiguation and retained contact protection: PASS');
+
+const liveTrace = {traceId:'server-trace',status:'READY' as const,generatedAt:new Date().toISOString(),counts:{total:1,live:1,library:0,cache:0}};
+const liveAddress = 'Adresa verificată a sediului este cea returnată de sursa live.';
+for (const query of ['Găsește adresa sediului', 'Find the company address', 'Adresa serviciului de tractare']) {
+ assert.equal(enforceVerifiedContactBoundary(query, liveAddress, 'ro', {sourceTrace:liveTrace}), liveAddress);
+ for (const trace of [
+  {...liveTrace,status:'LIVE_VERIFICATION_IN_PROGRESS' as const},
+  {...liveTrace,status:'NO_VERIFIED_SOURCES' as const},
+  {...liveTrace,counts:{...liveTrace.counts,live:0}},
+  {...liveTrace,counts:{...liveTrace.counts,total:0}},
+  {...liveTrace,traceId:''},
+ ]) assert.notEqual(enforceVerifiedContactBoundary(query,fabricated,'ro',{sourceTrace:trace}),fabricated);
+}
+console.log('Live verified addresses preserved; missing and failed source evidence still rejected: PASS');

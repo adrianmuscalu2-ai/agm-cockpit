@@ -72,5 +72,7 @@ export type PremiumAssistantResponse = {
   actionContext?: GmailActionContext;
   cache: { disposition: 'HIT' | 'MISS'; ttlSeconds: number };
   externalEffectPerformed: false;
-  timing: { timeToFirstTokenMs: number; orchestratorMs: number; modelMs: number; answerCompleteMs: number; serverTotalMs: number; sourceResolutionMs: number };
+  timing: {
+    contextRecoveryMs?: number;
+    serviceQueryMs?: number; timeToFirstTokenMs: number; orchestratorMs: number; modelMs: number; answerCompleteMs: number; serverTotalMs: number; sourceResolutionMs: number };
 };

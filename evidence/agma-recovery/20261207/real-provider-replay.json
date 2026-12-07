@@ -1,0 +1,19 @@
+{
+  "scope": "TECHNICAL_REPLAY_OF_REAL_PUBLIC_PROVIDER_OUTPUT_NOT_PHONE_E2E",
+  "capturedAt": "2026-12-07T13:15:25.890Z",
+  "checkedAt": "2026-12-07T13:43:07.875Z",
+  "baseline": "ebfb98c",
+  "address": {
+    "before": "VERIFIED_ANSWER_REPLACED_BY_REFUSAL",
+    "after": "VERIFIED_ANSWER_RETAINED",
+    "citationCount": 1
+  },
+  "weather": {
+    "before": "COMPLETED_API_SOURCE_DISCARDED_NO_URL",
+    "after": "COMPLETED_TYPED_WEATHER_SOURCE_ACCEPTED",
+    "sourceCount": 1,
+    "sourceIdentifier": "openai:web_search:ws_00470fecd9a9448c016b16b167b46487d2892f7172ba7d8d3e:oai-weather"
+  },
+  "speedComparison": "NOT_CLAIMED_REPLAY_IS_NOT_A_FRESH_LATENCY_SAMPLE",
+  "status": "PASS"
+}

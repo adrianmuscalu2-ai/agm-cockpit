@@ -1,5 +1,6 @@
 import { routeAndroidAction } from './android-action.router';
 import { readApplicationAccess } from '../application-access/application-access.storage';
+import { applicationOpeningStillAuthorized } from '../application-access/application-access.effective';
 import { evaluateApplicationAction, normalizeEntry } from '../application-access/application-access.policy';
 import { inspectAndroidApplication } from '../device-capability-router/device-capability.runtime';
 import {
@@ -24,7 +25,8 @@ const capabilityNames: Record<NonNullable<AndroidActionResolution['action']>, st
 type GuardianLink = { evidenceId?: string; correlationId?: string };
 
 export async function executeAndroidAction(text: string, resolution: AndroidActionResolution, options: { agmConfirmed?: boolean; stillAuthorized?: () => boolean } = {}): Promise<AndroidActionReceipt> {
-  const stillAuthorized = () => (!options.stillAuthorized || options.stillAuthorized()) && (resolution.payload?.expiresAtEpochMs === undefined || resolution.payload.expiresAtEpochMs > Date.now());
+  let applicationStillAuthorized = () => true;
+  const stillAuthorized = () => applicationStillAuthorized() && (!options.stillAuthorized || options.stillAuthorized()) && (resolution.payload?.expiresAtEpochMs === undefined || resolution.payload.expiresAtEpochMs > Date.now());
   if (!stillAuthorized()) return receipt(text, resolution, 'CLARIFICATION_REQUIRED', null, 'ACTION_CONTEXT_EXPIRED_OR_CANCELLED');
   if (resolution.payload?.expiresAtEpochMs !== undefined && resolution.payload.expiresAtEpochMs <= Date.now()) return receipt(text, resolution, 'CLARIFICATION_REQUIRED', null, 'ACTION_CONTEXT_EXPIRED');
   if (resolution.status !== 'RESOLVED' || !resolution.action) {
@@ -78,7 +80,11 @@ export async function executeAndroidAction(text: string, resolution: AndroidActi
   if (!stillAuthorized()) return receipt(text, effectiveResolution, 'CLARIFICATION_REQUIRED', null, 'ACTION_CONTEXT_EXPIRED_OR_CANCELLED');
   if (effectiveResolution.confirmation === 'AGM_REQUIRED' && !options.agmConfirmed) return receipt(text, effectiveResolution, 'CONFIRMATION_REQUIRED', null, 'AGM_CONFIRMATION_REQUIRED');
 
-  if (effectiveResolution.action === 'OPEN_APP' && ['PROFILE_APPLICATION_SELECTED','INSTALLED_APPLICATION_SELECTED'].includes(effectiveResolution.reason)) {
+  // Model and legacy label routes must respect the same saved profile grant.
+  const profileTarget = effectiveResolution.action === 'OPEN_APP' ? readApplicationAccess(globalThis.localStorage).entries.find(item =>
+    item.packageName === payload.value || item.appName.toLocaleLowerCase() === payload.value?.toLocaleLowerCase()) : undefined;
+  if(profileTarget){payload={...payload,value:profileTarget.packageName};effectiveResolution={...effectiveResolution,payload};}
+  if (effectiveResolution.action === 'OPEN_APP' && (profileTarget || ['PROFILE_APPLICATION_SELECTED','INSTALLED_APPLICATION_SELECTED'].includes(effectiveResolution.reason))) {
     const access = readApplicationAccess(globalThis.localStorage);
     const savedEntry = access.entries.find(item => item.packageName === payload.value);
     const entry = savedEntry ?? (effectiveResolution.reason==='INSTALLED_APPLICATION_SELECTED' ? normalizeEntry({packageName:payload.value,appName:payload.value,enabled:true,allowedActions:['OPEN_APP'],availability:'AVAILABLE'}) : undefined);
@@ -91,6 +97,8 @@ export async function executeAndroidAction(text: string, resolution: AndroidActi
     const verified = saved ? normalizeEntry({...saved,appName:installed.appName,packageName:installed.packageName,availability:installed.availability}) : undefined;
     const decision = evaluateApplicationAction(verified,'OPEN_APP',{driverSafetyMode:current.driverSafetyMode});
     if (decision.result !== 'ALLOW') return receipt(text,effectiveResolution,'AUTH_PERMISSION_FAILURE',null,decision.reason);
+    const explicitCommandFallback = !savedEntry && effectiveResolution.reason==='INSTALLED_APPLICATION_SELECTED' ? verified : undefined;
+    applicationStillAuthorized = () => applicationOpeningStillAuthorized(globalThis.localStorage,installed.packageName,explicitCommandFallback);
   }
 
   const sensitivity = effectiveResolution.source === 'ACTIVE_GMAIL_CONTEXT' || Boolean(payload.contextText) || Boolean(payload.contactName)

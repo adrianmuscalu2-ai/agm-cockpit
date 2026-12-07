@@ -1,4 +1,5 @@
 import type { BasicLanguageCode } from '../language-registry';
+import type { PremiumAssistantClientResponse } from './premium-assistant.client';
 
 const contactRequest = /telefon|număr|numar|contact|tract|service|firmă|firma|adres|phone|number|tow|company|address|nummer|abschlepp|kontakt|adresse/i;
 const refusal: Record<BasicLanguageCode,string> = {
@@ -16,8 +17,13 @@ const refusal: Record<BasicLanguageCode,string> = {
   sv:'Jag kan ännu inte tillhandahålla en verifierad lokal kontakt eftersom AGM för närvarande saknar tillgång till en verifierad livekälla. Jag kommer inte att hitta på telefonnummer, företag eller adresser.',
 };
 
-export function enforceVerifiedContactBoundary(query:string,response:string,language:BasicLanguageCode,options:{trustedToolResponse?:boolean}={}){
+export function enforceVerifiedContactBoundary(query:string,response:string,language:BasicLanguageCode,options:{trustedToolResponse?:boolean;sourceTrace?:PremiumAssistantClientResponse['sourceTrace']}={}){
   if(options.trustedToolResponse)return response;
+  // The authenticated server already enforces citation-backed live answers.
+  // A legacy blanket refusal must not discard a successfully retrieved answer.
+  const trace=options.sourceTrace;
+  if(trace?.traceId && trace.status==='READY' && Number.isInteger(trace.counts.live)
+    && trace.counts.live>0 && trace.counts.total>=trace.counts.live)return response;
   // A phone-assistant reference is a device request, not contact data.
   // Continue checking the remainder for unverified contact requests.
   const contactQuery=query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\b(?:asistent(?:ul)?\s+(?:al\s+)?telefonului|(?:phone|device)\s+assistant|telefon[ -]?assistent(?:en)?)\b/gi,'');

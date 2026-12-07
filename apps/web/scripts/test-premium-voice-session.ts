@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { VoiceSessionController } from '../src/premium-voice-shell/voice-session';
+import { bindAuthenticatedAssistantFeature } from '../src/premium-voice-shell/authenticated-feature';
 const states:string[]=[];const session=new VoiceSessionController(s=>states.push(s));
 const token=session.on();session.transition('LISTENING');session.beginCycle();session.transition('SPEECH_DETECTED');session.markSpeech();session.transition('TRANSCRIBING');session.markTranscript({silenceToEndMs:850,totalRecognitionMs:1400});session.transition('UNDERSTANDING');session.markEngineRequest();session.markEngineResponse({orchestratorMs:4,modelMs:120,serverTotalMs:124});session.transition('PREPARING');session.markTtsRequest();session.markAudioStart(35);session.transition('SPEAKING');session.settle();
 const telemetry=session.snapshot();
@@ -7,3 +8,12 @@ assert.equal(session.isCurrent(token),true);assert.deepEqual(states,['STANDBY','
 const replacementToken=session.interrupt();assert.equal(session.isCurrent(token),false);assert.equal(session.isCurrent(replacementToken),true);assert.equal(session.state(),'STANDBY');assert.equal(session.snapshot(),undefined);
 session.off();assert.equal(session.state(),'OFF');assert.equal(session.isCurrent(replacementToken),false);
 console.log('Premium Voice Session state machine: PASS');
+session.beginCycle();session.markTranscript({endToResultMs:-1,totalRecognitionMs:5504});
+assert.equal(session.snapshot()?.nativeTiming?.endToResultMs,undefined,'An absent Android callback is not negative latency.');
+assert.equal(session.snapshot()?.nativeTiming?.totalRecognitionMs,5504);
+let authorized=false,binds=0,disposals=0;
+const feature=bindAuthenticatedAssistantFeature(()=>{binds++;return{dispose(){disposals++;}};},()=>{if(!authorized)throw Error('TRANSPORT_AUTH_REQUIRED');return 'fixture-scope';});
+assert.equal(binds,0,'Expired identity cannot bind a private panel.');
+authorized=true;assert.equal(feature.refresh(),true);feature.refresh();assert.equal(binds,1,'Real session recovery binds exactly once.');
+feature.dispose();feature.refresh();assert.equal(binds,1);assert.equal(disposals,1);
+console.log('Expired-session panel isolation and measured-only native timing: PASS');

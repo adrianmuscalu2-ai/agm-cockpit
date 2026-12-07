@@ -1,0 +1,28 @@
+{
+  "scope": "LOCAL_BROWSER_TEST_HARNESS",
+  "status": "RECOVERED",
+  "preserved": [
+    "production ebfb98c certification",
+    "existing Android and translator results"
+  ],
+  "attempts": [
+    {
+      "issue": "Vite preview exceeded startup readiness window",
+      "resolution": "Serve existing production artifact on an OS-allocated loopback port, no dev proxy"
+    },
+    {
+      "issue": "Outdated login selector and Copilot route fixture",
+      "resolution": "Scope to actual login form and current /premium/voice route"
+    },
+    {
+      "issue": "Expired synthetic identity exposed transport initializer aborting voice binding",
+      "resolution": "Keep private panel scope checks and defer binding until existing authenticated renewal succeeds; regression covered"
+    },
+    {
+      "issue": "Missing synthetic voice and malformed identity",
+      "resolution": "Explicit synthetic ro-RO voice, intercepted expired/fresh fixture JWTs, block all other network requests"
+    }
+  ],
+  "handoff": "ATLAS_CONTINUES_AUTHORIZED_RELEASE",
+  "phoneValidation": "PENDING_OWNER_RETURN"
+}

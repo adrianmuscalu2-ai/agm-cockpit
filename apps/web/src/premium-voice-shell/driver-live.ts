@@ -28,7 +28,8 @@ export function isSelectedRouteTrafficQuestion(text:string,language?:BasicLangua
  return (language?[routeIntent[language]]:Object.values(routeIntent)).some(intent=>intent.traffic.some(contains)&&intent.route.some(contains));
 }
 export function driverRouteForQuestion(text:string,language?:BasicLanguageCode){
- if(!selectedRoute||selectedRoute.owner!==transportScope()||!isSelectedRouteTrafficQuestion(text,language))return undefined;
+ if(!selectedRoute||!isSelectedRouteTrafficQuestion(text,language))return undefined;
+ try{if(selectedRoute.owner!==transportScope())return undefined;}catch{return undefined;}
  return {origin:{...selectedRoute.origin.coordinates},destination:{...selectedRoute.destination.coordinates},routeAware:true};
 }
 export function renderDriverLive(language:BasicLanguageCode='ro'){const copy=driverLiveCopy[language];return `<section class="agma-space-card" data-driver-live><h2>${esc(copy.title)}</h2><p>${esc(copy.description)}</p><form data-live-search><label>${esc(copy.query)}<input data-live-query maxlength="400" required autocomplete="off" style="box-sizing:border-box;width:100%;padding:12px;font:inherit"></label><button class="agma-space-secondary" type="submit">${esc(copy.search)}</button></form><p data-live-status role="status"></p><div data-live-places></div><p data-live-route>${esc(copy.unselectedRoute)}</p><p>${esc(copy.questionHint)}</p><button class="agma-space-primary" type="button" data-live-check>${esc(copy.check)}</button> <button class="agma-space-secondary" type="button" data-live-watch>${esc(copy.startWatch)}</button><p data-live-watch-status>${esc(copy.stopped)}</p><p class="agma-space-muted">${esc(copy.monitorHint)}</p><div data-live-traffic role="status"></div><p data-live-alert role="alert"></p><p class="agma-space-muted">${esc(copy.limitation)}</p></section>`;}

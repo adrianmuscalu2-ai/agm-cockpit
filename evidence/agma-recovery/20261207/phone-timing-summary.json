@@ -1,0 +1,34 @@
+{
+  "scope": "REAL_PHONE_BASELINE_BEFORE_CORRECTIONS",
+  "version": "2.0.0 (64)",
+  "sampleCount": 5,
+  "recognitionIncludingUserSpeechMs": [
+    5504,
+    10909,
+    5007,
+    4928,
+    14381
+  ],
+  "onDeviceUnsupportedFallbackCount": 6,
+  "matchedAudioResponses": [
+    {
+      "transcriptToTtsRequestMs": 3660,
+      "ttsRequestToStartMs": 429,
+      "transcriptToAudioStartMs": 4089
+    },
+    {
+      "transcriptToTtsRequestMs": 4824,
+      "ttsRequestToStartMs": 105,
+      "transcriptToAudioStartMs": 4929
+    },
+    {
+      "transcriptToTtsRequestMs": 3596,
+      "ttsRequestToStartMs": 77,
+      "transcriptToAudioStartMs": 3673
+    }
+  ],
+  "pureSttLatency": "UNAVAILABLE_END_OF_SPEECH_CALLBACK_NOT_OBSERVED",
+  "promptToResponseMapping": "NOT_PROVEN_NO_TRANSCRIPT_CAPTURE",
+  "afterPhoneValidation": "PENDING_OWNER_RETURN_PHONE_UNAVAILABLE",
+  "noInstallOrDataClear": true
+}

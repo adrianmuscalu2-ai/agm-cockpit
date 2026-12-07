@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "baseline": "ebfb98c554144a272f20244ea4a88746f7699ea1",
+  "scope": "VALIDATED_TECHNICAL_CORRECTIONS_PHONE_AFTER_PENDING",
+  "apiTests": {
+    "suites": 5,
+    "tests": 50,
+    "status": "PASS"
+  },
+  "webTests": [
+    "client refresh cancellation and transient capability recovery",
+    "verified contact/address evidence",
+    "application permission and persistent individual revocation",
+    "voice state machine and expired-session isolation",
+    "existing Android action protocol",
+    "TypeScript and production build"
+  ],
+  "phone": {
+    "before": "REAL_NATIVE_TIMINGS_COLLECTED",
+    "after": "NOT_TESTED_PHONE_UNAVAILABLE_OWNER_INSTRUCTION",
+    "installedVersion": "2.0.0 (64)",
+    "installationChanged": false
+  },
+  "data": {
+    "contactStorePreserved": true,
+    "nativePermissionStorePreserved": true,
+    "schemaMigration": false,
+    "completeRecoveryCertified": false
+  },
+  "remaining": [
+    "real phone regression after update including Bluetooth/hands-free",
+    "full category-level data recovery and synchronization",
+    "official per-app content connectors where not implemented",
+    "pure STT end-of-speech timing absent on installed recognition service"
+  ]
+}

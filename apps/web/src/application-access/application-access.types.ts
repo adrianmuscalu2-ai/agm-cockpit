@@ -17,6 +17,9 @@ export type ApplicationAccessEntry = {
   appName: string;
   iconUri?: string;
   enabled: boolean;
+  revokedAt?: string;
+  authorizationUpdatedAt?: string;
+  revokedActions?: ApplicationAction[];
   sensitive?: boolean;
   allowedActions: ApplicationAction[];
   restrictedActions: ApplicationAction[];

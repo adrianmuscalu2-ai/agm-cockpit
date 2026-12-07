@@ -11,7 +11,9 @@ export type VoiceSessionTelemetry = {
   engineRequestAt?: number;
   engineResponseAt?: number;
   engineLatencyMs?: number;
-  serverTiming?: { orchestratorMs: number; modelMs: number; serverTotalMs: number };
+  serverTiming?: { orchestratorMs: number; modelMs: number; serverTotalMs: number; contextRecoveryMs?: number; serviceQueryMs?: number };
+  // Legacy field: round-trip remainder, including client/auth/discovery work.
+  // It is not a one-way network transmission measurement.
   networkLatencyMs?: number;
   ttsRequestedAt?: number;
   ttsStartedAt?: number;
@@ -45,7 +47,7 @@ export class VoiceSessionController {
   }
   beginCycle() { this.telemetry = { cycleId: crypto.randomUUID(), listeningStartedAt: performance.now() }; return this.telemetry; }
   markSpeech() { if (this.telemetry && !this.telemetry.speechDetectedAt) this.telemetry.speechDetectedAt = performance.now(); }
-  markTranscript(nativeTiming?: Record<string, number>) { if (this.telemetry) { this.telemetry.finalTranscriptAt = performance.now(); this.telemetry.nativeTiming = nativeTiming; } }
+  markTranscript(nativeTiming?: Record<string, number>) { if (this.telemetry) { this.telemetry.finalTranscriptAt = performance.now(); this.telemetry.nativeTiming = nativeTiming ? Object.fromEntries(Object.entries(nativeTiming).filter(([,value])=>Number.isFinite(value)&&value>=0)) : undefined; } }
   markEngineRequest() { if (this.telemetry) this.telemetry.engineRequestAt = performance.now(); }
   markEngineResponse(serverTiming?: VoiceSessionTelemetry['serverTiming']) {
     if (!this.telemetry) return;

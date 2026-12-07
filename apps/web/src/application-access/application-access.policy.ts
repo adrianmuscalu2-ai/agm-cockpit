@@ -65,6 +65,9 @@ export function normalizeEntry(value: Partial<ApplicationAccessEntry>): Applicat
   return {
     packageName, appName, sensitive:value.sensitive===true, ...(typeof value.iconUri === 'string' && value.iconUri ? { iconUri: (/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(value.iconUri) && value.iconUri.length <= 50000 ? value.iconUri : '') } : {}),
     enabled, allowedActions: hardBlocked ? [] : [...new Set(allowed)], restrictedActions: [...new Set(restricted)], safetyClass,
+    ...(typeof value.revokedAt === 'string' && Number.isFinite(Date.parse(value.revokedAt)) ? {revokedAt:value.revokedAt} : {}),
+    ...(typeof value.authorizationUpdatedAt === 'string' && Number.isFinite(Date.parse(value.authorizationUpdatedAt)) ? {authorizationUpdatedAt:value.authorizationUpdatedAt} : {}),
+    revokedActions: Array.isArray(value.revokedActions) ? [...new Set(value.revokedActions.filter(action => applicationActions.includes(action) && !allowed.includes(action)))] : [],
     permissionState, availability,
     state: hardBlocked ? 'BLOCKED_BY_POLICY' : availability === 'UNAVAILABLE' ? 'APP_UNAVAILABLE' : enabled ? 'ON' : 'OFF',
   };
