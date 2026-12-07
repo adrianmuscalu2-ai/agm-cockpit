@@ -33,6 +33,12 @@ Abia apoi versiunea se arhivează sau se publică.
 
 ### Production publication gate (current)
 
+- [ ] For changes affecting persistence, link the continuity evidence required
+      by [Governance Register §11](./AGM_COCKPIT_GOVERNANCE_REGISTER_V1_1.md#11-data-continuity-owner-mandate-7-december-2026).
+      Record what survives rollback or upgrade, the verified backup for any
+      affected live data and what each restoration test actually covered.
+      Keep device-specific verdicts scoped to the affected Android operation.
+
 The deployment rollback restores services and configuration. Database
 restoration follows its own DSAR controls. The release report records backup
 integrity, deployment health, and authority certification for their respective

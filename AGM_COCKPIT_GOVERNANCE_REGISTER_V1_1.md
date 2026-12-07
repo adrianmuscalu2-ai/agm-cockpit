@@ -147,3 +147,27 @@ explicit owner-only operation.
 
 Recovery order is `NORMAL EXECUTION -> RECOVERY -> RESCUE -> AUTHORIZED FAILOVER
 -> HOLD`. Technical failure does not directly create `OWNER ACTION REQUIRED`.
+
+## 11. Data continuity (Owner mandate, 7 December 2026)
+
+Apply these rules to AGM Cockpit and AGM Mentor. The contract for each data
+category must identify its owner, storage, sync and retention behavior, backup
+coverage and the evidence required to restore it. Credentials and Android
+runtime grants have their own lifecycle. A record of a permission request
+never substitutes for the current Android grant.
+
+- New features and upgrades preserve existing validated functions and
+  committed user data. Operational records acknowledged to the user as
+  saved, including pending work created offline, must survive app/process
+  restart until acknowledged by the server or explicitly deleted.
+- Before an action that can affect live data, verify a backup appropriate to
+  the affected scope. Removing or disabling a backup or protection requires
+  documented justification, a verified alternative, and Owner approval.
+- Release evidence for changed persistence covers the affected lifecycle:
+  app restart, Android reboot, interrupted offline work and reconnect,
+  duplicate/conflict handling, upgrades, database migrations, and actual
+  backup and restoration where applicable. Use isolated data for rehearsal.
+- Record recovery coverage and verdicts per data category and environment.
+  Build, deployment, a healthy endpoint, successful package replacement or
+  the existence of an export are insufficient proof of restoration.
+  A pending device-specific scenario does not block unrelated work.

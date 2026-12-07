@@ -6276,14 +6276,24 @@ async function exportLocalData() {
 async function importLocalData(file: File) {
   try {
     const data = await parseAndValidateAgmDataExport(await file.text());
-    await restoreAgmDataMergeOnly(
+    const restored = await restoreAgmDataMergeOnly(
       data,
       window.localStorage,
       window.sessionStorage,
       new Date().toISOString(),
       window.indexedDB,
     );
-    state.status = 'Restaurare locală verificată; datele eligibile au fost reunite.';
+    const skipped = [...restored.localKeysSkipped, ...restored.sessionKeysSkipped];
+    const skippedQueue = skipped.some((key) =>
+      key === 'agm.pre-departure.outbox.v1' || key === 'agm.premium.operational-outbox.v1',
+    );
+    const omitted = [
+      restored.profileSkipped ? 'profilul' : '',
+      skippedQueue ? 'operațiile în așteptare' : '',
+    ].filter(Boolean);
+    state.status = omitted.length
+      ? `Datele eligibile au fost reunite. Date păstrate din instalarea curentă: ${omitted.join(', ')}. Valorile din arhivă pentru aceste date au fost omise.`
+      : 'Restaurare locală verificată; datele eligibile au fost reunite.';
   } catch (error) {
     state.status = error instanceof Error
       ? `Restaurare incompletă: ${error.message}. Unele date ar putea fi deja reunite.`
