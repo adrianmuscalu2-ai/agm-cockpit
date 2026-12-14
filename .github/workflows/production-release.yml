@@ -23,7 +23,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: agm-production-release
+  group: ${{ (github.event_name == 'schedule' || inputs.credential_maintenance_only == true) && 'agm-production-credential-maintenance' || 'agm-production-release' }}
   cancel-in-progress: false
 
 env:
