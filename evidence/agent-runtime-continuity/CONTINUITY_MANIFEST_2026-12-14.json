@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "agm.github-actions-continuity.v1",
+  "recordedAt": "2026-12-14T14:20:00Z",
+  "sourceBaseline": {
+    "branch": "agm-canonical-20260820",
+    "commit": "870ff81d143823681588960f7a2cd2c06c8e0855"
+  },
+  "incident": {
+    "supportTicket": "5148585",
+    "supportConfirmation": {
+      "reportedBy": "Product Owner",
+      "reportedAt": "2026-12-14",
+      "summary": "GitHub Support confirmed remediation of the blocked Production Release run."
+    },
+    "blockedRun": {
+      "runNumber": 441,
+      "runId": 47900502687,
+      "event": "workflow_dispatch",
+      "headSha": "0cfbdf096d5c25eb2ceb5dccb35924d72995fa96",
+      "previousState": "queued_without_jobs",
+      "currentState": "completed_cancelled"
+    },
+    "verifiedProximateCause": {
+      "sharedConcurrencyGroup": "agm-production-release",
+      "cancelInProgress": false,
+      "blockingJob": "credential-maintenance",
+      "blockingGate": "Production environment approval",
+      "causalEvidence": [
+        "The release workflow shared one concurrency group between scheduled credential maintenance and regular releases.",
+        "Scheduled run 47957896289 was waiting at the Production environment gate while the older manual run remained queued without jobs.",
+        "The old run could not be cancelled through the attempted authenticated UI and official force-cancel route before Support remediation."
+      ],
+      "supportInternalRootCauseRecord": "Not present in this repository; retain the exact Support diagnosis with the ticket correspondence."
+    },
+    "resolution": {
+      "supportInterventionObservedAs": "Run 47900502687 changed to completed/cancelled; historical record retained.",
+      "oldRunRerun": false,
+      "otherRuns": [
+        {
+          "runNumber": 470,
+          "runId": 49189458382,
+          "state": "cancelled"
+        },
+        {
+          "runNumber": 471,
+          "runId": 49232983487,
+          "state": "cancelled"
+        },
+        {
+          "runNumber": 472,
+          "runId": 49291149538,
+          "state": "cancelled_before_credential_maintenance_steps"
+        }
+      ],
+      "recurrencePrevention": {
+        "pullRequest": 57,
+        "headCommit": "9ba01c1061f9ca33251dc6b899ee3f437bf1b4da",
+        "state": "open_unmerged",
+        "proposal": "Use a separate concurrency group for scheduled or explicitly requested credential maintenance.",
+        "githubIndependentReview": "pending"
+      }
+    }
+  },
+  "validationBaseline": {
+    "continuityRun": {
+      "runId": 49229552005,
+      "state": "failure",
+      "dutyResults": "24/25",
+      "failedDuty": "M2M credential readiness for premium.architecture-inspector and premium.recovery-executor",
+      "classification": "Operational certification blocker; not a general source-development blocker."
+    },
+    "freshReleaseRun": {
+      "runNumber": 473,
+      "runId": 49306983813,
+      "event": "workflow_dispatch",
+      "headSha": "870ff81d143823681588960f7a2cd2c06c8e0855",
+      "inputs": {
+        "credential_maintenance_only": false,
+        "provision_car_mover": false
+      },
+      "observedAt": "2026-12-14T14:20:00Z",
+      "workflowState": "in_progress",
+      "verifyJob": "in_progress",
+      "credentialMaintenanceJob": "skipped",
+      "productionDeployment": "not_yet_proven",
+      "postDeployCertification": "not_yet_proven",
+      "browserCertification": "not_yet_proven"
+    }
+  },
+  "productionBaseline": {
+    "state": "not_certified_by_queue_recovery_or_ci",
+    "deploymentSha": "not_verified_in_this_record",
+    "releaseVerdict": "PENDING"
+  },
+  "teamBoundaries": {
+    "productOwner": "Authorizes release and owns final verdict.",
+    "releaseOperations": "Owns release workflow coordination and operational handoff.",
+    "secretCredentialsGuardian": "Sole credential custodian; do not infer rotation authority from an approval wait.",
+    "independentAssurance": "Validates evidence independently and does not execute or approve its own implementation.",
+    "exclusions": [
+      "AGMa remains frozen.",
+      "AGM Mentor and the standalone website are outside this incident scope.",
+      "No permissions, secrets, credential values, security mechanisms, or certification criteria are changed by this record."
+    ]
+  },
+  "evidence": [
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/47900502687",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/47957896289",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/49189458382",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/49232983487",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/49291149538",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/actions/runs/49306983813",
+    "https://github.com/adrianmuscalu2-ai/agm-cockpit/pull/57"
+  ],
+  "verdict": "CONTINUITY_RECORDED; RELEASE_AND_PRODUCTION_CERTIFICATION_PENDING"
+}
