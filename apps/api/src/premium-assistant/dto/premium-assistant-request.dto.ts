@@ -23,6 +23,7 @@ class ConversationTurnDto {
 export class PremiumAssistantRequestDto {
   @IsOptional() @ValidateNested() @Type(() => LanguageContextDto) languageContext?: LanguageContextDto;
   @IsOptional() @ValidateNested() @Type(() => TrafficLiveDto) selectedTrafficRoute?: TrafficLiveDto;
+  @IsOptional() @IsIn(['agma.profile.v1']) profileProtocol?: 'agma.profile.v1';
   @IsOptional() @IsIn(['agma.actions.v1']) actionProtocol?: 'agma.actions.v1';
   @IsOptional() @IsISO8601() deviceNow?: string;
   @IsOptional() @IsString() @MaxLength(80) deviceTimeZone?: string;

@@ -11,6 +11,19 @@ const response = (output: unknown[]) => new Response(JSON.stringify({ status: 'c
 
 describe('AGMa 2 action proposals', () => {
   afterEach(() => jest.restoreAllMocks());
+  it('negotiates a local profile lookup without claiming results or uploading records',async()=>{
+    const tool={type:'function_call',name:'query_owner_profile',arguments:JSON.stringify({operation:'LIST_CONTACTS',target:null})};
+    const fetch=jest.spyOn(global,'fetch').mockResolvedValueOnce(response([tool])).mockResolvedValueOnce(response([tool]));
+    const req={...request,confirmedText:'Mi-ar prinde bine să văd pe cine am salvat în profil.'};
+    const result=await new PremiumAssistantService(config).respond(user,{...req,ownProfileContext:'synthetic-private-marker',profileProtocol:'agma.profile.v1'});
+    expect(String(fetch.mock.calls[0][1]?.body)).not.toContain('synthetic-private-marker');
+    expect(result.profileProposal?.query.operation).toBe('LIST_CONTACTS');
+    expect(result.externalEffectPerformed).toBe(false);
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).tools.some((t:any)=>t.name===tool.name)).toBe(true);
+    const old=await new PremiumAssistantService(config).respond(user,req);
+    expect(old.profileProposal).toBeUndefined();
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body)).tools.some((t:any)=>t.name===tool.name)).toBe(false);
+  });
   it('prepares a reviewed action without executing or claiming execution', async () => {
     const fetch = jest.spyOn(global, 'fetch').mockResolvedValue(response([call()]));
     const result = await new PremiumAssistantService(config).respond(user, request);

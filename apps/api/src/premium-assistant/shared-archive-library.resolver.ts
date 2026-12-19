@@ -159,7 +159,11 @@ export function classifySharedArchiveIntent(text: string) {
   const explicitArchive = /\b(?:biblioteca|bibliotecii|bibliotecile|arhiva|arhive|arhivat|salvat|salvate|pastrat|library|libraries|archive|saved|stored|bibliothek|archiv|gespeichert)\b/.test(value);
   const accumulatedKnowledge = /\b(?:informatii|informatie|date|ce)\b/.test(value)
     && /\b(?:avem deja|stim deja|exista deja|already have|already know|stored)\b/.test(value);
-  const eligible = explicitArchive || accumulatedKnowledge;
+  // Storage is not itself a source. Preserve explicit archive requests and
+  // disambiguate profile-owned records before selecting the archive resolver.
+  const profileSource = /\b(?:profil|profilul|profile|profilului|contacte(?:le|lor)?|contacts|kontakte|aplicatii(?:le|lor)?|apps|applications)\b/.test(value);
+  const archiveSource = /\b(?:bibliotec\w*|arhiv\w*|librar\w*|archiv\w*|bibliothek|document\w*|ocr|pdf)\b/.test(value);
+  const eligible = (explicitArchive || accumulatedKnowledge) && (!profileSource || archiveSource);
   return classification(eligible, eligible ? 0.88 : 0, 'SHARED_ARCHIVE_SEARCH', archiveSubject(value));
 }
 

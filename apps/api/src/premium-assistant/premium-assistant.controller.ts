@@ -14,7 +14,7 @@ import { requestIdFromHeader } from '../common/request-ids';
 export class PremiumAssistantController {
   constructor(private readonly assistant: PremiumAssistantService) {}
   @Get('capabilities') capabilities(@CurrentUser() user: RequestContext) {
-    return responseEnvelope({ actionProtocol: user.roles.includes('PREMIUM_ACCESS') ? 'agma.actions.v1' : null });
+    return responseEnvelope({ ...(user.roles.includes('PREMIUM_ACCESS')?{profileProtocol:'agma.profile.v1'}:{}), actionProtocol: user.roles.includes('PREMIUM_ACCESS') ? 'agma.actions.v1' : null });
   }
   @Post('respond') respond(@CurrentUser() user: RequestContext, @Body() request: PremiumAssistantRequestDto, @Headers('x-request-id') requestId?: string) {
     const context = { ...user, requestId: requestIdFromHeader(requestId), correlationId: randomUUID() };

@@ -53,6 +53,7 @@ export type GmailActionContext = {
 export type PremiumAssistantResponse = {
   languageSegments?: import('./language-context').LanguageSegment[];
   speechUnavailable?: boolean;
+  profileProposal?: import('@agm/shared').ProfileProposal;
   actionProposal?: import('@agm/shared').AssistantActionProposal;
   conversation?: { status: 'NEW' | 'RESTORED' | 'UNAVAILABLE'; persistence: 'EPHEMERAL'; ttlSeconds: number };
   contractVersion: typeof PREMIUM_ASSISTANT_CONTRACT.version;
