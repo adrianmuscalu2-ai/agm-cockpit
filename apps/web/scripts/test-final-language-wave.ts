@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basicLanguageCodes, basicLanguageRegistry, maximumBasicLanguageCapacity } from '../src/language-registry';
 import { appI18nDictionary } from '../src/i18n/app-i18n.dictionary';
 import { i18nCatalogRegistry } from '../src/i18n/i18n-catalog.registry';
@@ -61,7 +62,12 @@ function assertCatalog(name: string, english: Record<string,string>, translated:
     assert(JSON.stringify(placeholders(value)) === JSON.stringify(placeholders(english[key])), `${name}.${key}: placeholder mismatch`);
     const prose = value.replace(/\{+[a-zA-Z0-9_]+\}+/g, '');
     assert(!wrongLanguage.test(prose), `${name}.${key}: wrong-language marker in ${JSON.stringify(value)}`);
-    if (value === english[key]) assert(technicalIdenticalValues.has(value), `${name}.${key}: uncontrolled English fallback ${JSON.stringify(value)}`);
+    if (name === 'app.sv' && key === 'legal.licenseCapacitorTitle') {
+      // The product name is invariant. Its Swedish legal description must be localized.
+      assert(value === 'Capacitor' && english[key] === 'Capacitor', 'incorrect product name');
+      assert(translated['legal.licenseCapacitorBody']?.startsWith('Capacitor anv\u00e4nds f\u00f6r att paketera webbappen')
+        && translated['legal.licenseCapacitorBody'] !== english['legal.licenseCapacitorBody'], 'missing Swedish Capacitor notice');
+    } else if (value === english[key]) assert(technicalIdenticalValues.has(value), `${name}.${key}: uncontrolled English fallback ${JSON.stringify(value)}`);
   }
 }
 
@@ -76,7 +82,17 @@ for (const catalog of i18nCatalogRegistry) {
 }
 
 const englishApp = appI18nDictionary.en! as Record<string,string>;
-assert(Object.keys(englishApp).length === 1182, `canonical app key count changed: ${Object.keys(englishApp).length}`);
+// Pin the entire sorted key set from ee7c30e1. A replacement must fail even at equal cardinality.
+const additions = ['premium.loadSafety.externalProcessingConsent', 'ocr.status.sourceLanguageRequired'];
+const appKeys = Object.keys(englishApp);
+const original = appKeys.filter(key => !additions.includes(key)).sort();
+assert(original.length === 1182 && createHash('sha256').update(JSON.stringify(original)).digest('hex')
+  === 'f437eac8ab585c9ebcf8c4d79aef7f657cdc90c76873b9d9df93cc9f88bae5d2', 'canonical 1182-key baseline changed');
+assert(appKeys.length === original.length + additions.length, 'unexpected application key count');
+for (const key of additions) {
+  const values = ['en', ...targets].map(language => (appI18nDictionary[language]! as Record<string,string>)[key]?.trim());
+  assert(values.every(Boolean) && new Set(values).size === values.length, key + ': missing or repeated localized text');
+}
 for (const language of targets) assertCatalog(`app.${language}`, englishApp, appI18nDictionary[language]! as Record<string,string>);
 
 const canonicalOperational = {
@@ -96,7 +112,7 @@ for (const language of targets) {
 assert(JSON.stringify(preDepartureLanguages) === JSON.stringify(expectedLanguages), 'Pre-departure languages are incomplete');
 assert(JSON.stringify(afterDepartureLanguages) === JSON.stringify(expectedLanguages), 'After-departure languages are incomplete');
 for (const language of targets) {
-  assert(Object.keys(appI18nDictionary[language]!).length === 1182, `${language}: app key count mismatch`);
+  assert(Object.keys(appI18nDictionary[language]!).length === appKeys.length, `${language}: app key count mismatch`);
   assert(carMoverI18nKeys.every((key) => carMoverText(language,key)?.trim()), `${language}: Car Mover key missing`);
   assert(capabilityTextKeys.every((key) => capabilityText(language,key)?.trim()), `${language}: capability key missing`);
   assert(copilotKeys.every((key) => copilotText(language,key)?.trim()), `${language}: Copilot key missing`);
@@ -125,8 +141,8 @@ const directPremiumKeysPerLanguage = capabilityTextKeys.length + copilotKeys.len
 assert(directPremiumKeysPerLanguage === 199, `direct Premium key count changed: ${directPremiumKeysPerLanguage}`);
 
 console.log(JSON.stringify({
-  status:'PASS', languages:[...targets], appKeysPerLanguage:1182, operationalLeavesPerLanguage:308,
+  status:'PASS', languages:[...targets], appKeysPerLanguage:appKeys.length, operationalLeavesPerLanguage:308,
   carMoverKeysPerLanguage:carMoverI18nKeys.length, directPremiumKeysPerLanguage,
-  totalValidatedPerLanguage:1182+308+carMoverI18nKeys.length+directPremiumKeysPerLanguage,
+  totalValidatedPerLanguage:appKeys.length+308+carMoverI18nKeys.length+directPremiumKeysPerLanguage,
   missingKeys:0, wrongFallbacks:0, unresolvedTokens:0,
 }, null, 2));
