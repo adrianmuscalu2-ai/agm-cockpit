@@ -26,9 +26,12 @@ describe('critical continuous agent runtime', () => {
     const activeMandates = [
       { id: 'mandate-acp', agentId: criticalIds[0], issuedAt: new Date() },
       { id: 'mandate-secrets', agentId: criticalIds[1], issuedAt: new Date() },
-      { id: 'mandate-linguist-it', agentId: criticalIds[2], issuedAt: new Date() },
-      { id: 'mandate-linguist-es', agentId: criticalIds[3], issuedAt: new Date() },
-      { id: 'mandate-linguist-sv', agentId: criticalIds[4], issuedAt: new Date() },
+      { id: 'read-it', agentId: criticalIds[2], mode: 'READ_ONLY', mandateKey: 'operational-linguist-it-v1', issuedAt: new Date() },
+      { id: 'mandate-linguist-it', agentId: criticalIds[2], mode: 'OPERATIONAL_DUTY', mandateKey: 'operational-duty:premium-linguist-it', issuedAt: new Date() },
+      { id: 'read-es', agentId: criticalIds[3], mode: 'READ_ONLY', mandateKey: 'operational-linguist-es-v1', issuedAt: new Date() },
+      { id: 'mandate-linguist-es', agentId: criticalIds[3], mode: 'OPERATIONAL_DUTY', mandateKey: 'operational-duty:premium-linguist-es', issuedAt: new Date() },
+      { id: 'read-sv', agentId: criticalIds[4], mode: 'READ_ONLY', mandateKey: 'operational-linguist-sv-v1', issuedAt: new Date() },
+      { id: 'mandate-linguist-sv', agentId: criticalIds[4], mode: 'OPERATIONAL_DUTY', mandateKey: 'operational-duty:premium-linguist-sv', issuedAt: new Date() },
       { id: 'mandate-validator', agentId: 'premium.architecture-inspector', issuedAt: new Date() },
     ];
     const prisma = {
@@ -94,6 +97,7 @@ describe('critical continuous agent runtime', () => {
     expect(operationalDuties.executeChiefMonitoringInspector).toHaveBeenCalledTimes(3);
     for (const call of operationalDuties.execute.mock.calls) {
       expect(call[1].map((mandate: { agentId: string }) => mandate.agentId).sort()).toEqual(criticalIds.slice().sort());
+      expect(call[1].filter((m: { agentId: string }) => m.agentId.startsWith('premium-linguist-')).map((m: { id: string }) => m.id).sort()).toEqual(['mandate-linguist-es', 'mandate-linguist-it', 'mandate-linguist-sv']);
       expect([...call[3]].sort()).toEqual(criticalIds.slice().sort());
     }
     expect(authorityAuditCreate).toHaveBeenCalledTimes(18);
