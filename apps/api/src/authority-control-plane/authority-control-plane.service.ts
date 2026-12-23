@@ -135,7 +135,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       },
       orderBy: { issuedAt: 'desc' },
     });
-    const mandateByAgent = firstBy(mandates, (mandate) => mandate.agentId);
+    const mandateByAgent = firstBy(mandates.filter(accountableMandate), (mandate) => mandate.agentId);
     const validatorMandate = mandateByAgent.get(SECONDARY_INSPECTOR_ID);
     const dutyMandates = [...CRITICAL_CONTINUOUS_AGENT_IDS]
       .map((agentId) => mandateByAgent.get(agentId))
@@ -525,7 +525,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       this.prisma.authorityFailoverState.findUnique({ where: { companyId_scopeId: { companyId: ctx.companyId, scopeId: 'premium.release' } } }),
       this.prisma.authorityAuditJournal.findMany({ where: { companyId: ctx.companyId, eventType: { in: ['INSPECTOR_MANDATE_TRANSFERRED', 'SECONDARY_VALIDATION_COMPLETED', 'CONTROL_COVERAGE_LOST', 'CONTROL_COVERAGE_RESTORED'] } }, orderBy: { occurredAt: 'desc' }, take: 100 }),
     ]);
-    const mandateByAgent = firstBy(mandates, (item) => item.agentId);
+    const mandateByAgent = firstBy(mandates.filter(accountableMandate), (item) => item.agentId);
     const runtimeByAgent = firstBy(runtimeEvents, (item) => item.agentId);
     const primaryEvent = runtimeByAgent.get(PRIMARY_INSPECTOR_ID);
     const secondaryEvent = runtimeByAgent.get(SECONDARY_INSPECTOR_ID);
@@ -617,6 +617,11 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
         responsibility: node.currentFunction,
         executable: evaluation.executable,
         mandate: evaluation.mandate,
+        ...(node.canonicalId.startsWith('premium-linguist-') ? {
+          mandateMode: mandate?.mode ?? null,
+          mandateKey: mandate?.mandateKey ?? null,
+          executionMandateId: execution?.mandateId ?? null,
+        } : {}),
         mandateId: mandate?.id ?? null,
         trigger: accountabilityTrigger(profile.runtimeMode, node.canonicalId),
         executionCondition: accountabilityFrequency(profile.runtimeMode),
@@ -1551,4 +1556,11 @@ function deterministicUuid(value: string) {
   hex[16] = ['8', '9', 'a', 'b'][Number.parseInt(hex[16], 16) % 4];
   const stable = hex.join('');
   return `${stable.slice(0, 8)}-${stable.slice(8, 12)}-${stable.slice(12, 16)}-${stable.slice(16, 20)}-${stable.slice(20)}`;
+}
+
+// This input is already restricted to approved, unrevoked, unexpired mandates.
+// A linguistic baseline read grant cannot authorize a runtime duty.
+function accountableMandate(m: { agentId: string; mandateKey: string; mode: string }) {
+  if (!['premium-linguist-it', 'premium-linguist-es', 'premium-linguist-sv'].includes(m.agentId)) return true;
+  return m.mode === 'OPERATIONAL_DUTY' && m.mandateKey === `operational-duty:${m.agentId}`;
 }
