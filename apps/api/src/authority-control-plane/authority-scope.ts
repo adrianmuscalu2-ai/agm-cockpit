@@ -27,13 +27,23 @@ export type WriteBoundaryLease = {
 };
 
 export function normalizeScope(scopeId: string) {
-  return scopeId.trim().replace(/^\.+|\.+$/g, '').replace(/\.+/g, '.').toLowerCase();
+  if (typeof scopeId !== 'string') return '';
+  const value = scopeId.trim().toLowerCase();
+  // Never repair missing segments into a different, valid authority scope.
+  return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/.test(value) ? value : '';
+}
+
+/** A grant covers its own scope and descendants, never siblings or parents. */
+export function scopeContains(granted: string, requested: string) {
+  const parent = normalizeScope(granted);
+  const target = normalizeScope(requested);
+  return !!parent && !!target && (target === parent || target.startsWith(parent + '.'));
 }
 
 export function scopesOverlap(left: string, right: string) {
-  const a = normalizeScope(left);
-  const b = normalizeScope(right);
-  return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+  // A malformed grant is not evidence that concurrent work is disjoint.
+  if (!normalizeScope(left) || !normalizeScope(right)) return true;
+  return scopeContains(left, right) || scopeContains(right, left);
 }
 
 export function commandSetsOverlap(left: readonly string[], right: readonly string[]) {
@@ -66,9 +76,9 @@ export function evaluateWriteBoundary(
   now = new Date(),
 ) {
   if (!['AUTHORIZED', 'ACTIVE', 'DRAINING'].includes(lease.state)) return 'STALE_AUTHORITY_STATE' as const;
-  if (lease.expiresAt <= now) return 'AUTHORITY_LEASE_EXPIRED' as const;
+  if (!(lease.expiresAt instanceof Date) || !Number.isFinite(lease.expiresAt.getTime()) || !Number.isFinite(now.getTime()) || lease.expiresAt <= now) return 'AUTHORITY_LEASE_EXPIRED' as const;
   if (lease.epoch !== request.epoch || lease.fencingToken !== request.fencingToken) return 'STALE_FENCING_TOKEN' as const;
-  if (!normalizeScope(request.scopeId).startsWith(normalizeScope(lease.scopeId))) return 'DOMAIN_BOUNDARY_VIOLATION' as const;
+  if (!scopeContains(lease.scopeId, request.scopeId)) return 'DOMAIN_BOUNDARY_VIOLATION' as const;
   if (!isCommandAllowed(request.command, lease.writeSet)) return 'COMMAND_OUTSIDE_WRITE_SET' as const;
   return undefined;
 }

@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import type { RequestContext } from '../common/request-context';
 import { PrismaService } from '../prisma/prisma.service';
-import { detectAuthorityConflict, evaluateWriteBoundary, isCommandAllowed, isRunbookActionSetAllowed, normalizeScope, scopesOverlap, type AuthorityResourceSelector } from './authority-scope';
+import { detectAuthorityConflict, evaluateWriteBoundary, isCommandAllowed, isRunbookActionSetAllowed, normalizeScope, scopeContains, scopesOverlap, type AuthorityResourceSelector } from './authority-scope';
 import { authorityScopeSeed, PREMIUM_NETWORK_CONTRACT_VERSION, premiumNetworkSeed } from './premium-network.seed';
 import type { CreateDecisionDto, CreateMandateDto, ExecuteRecoveryDto, HandoffLeaseDto, IssueLeaseDto, ResourceSelectorDto, ValidateWriteDto } from './dto';
 import { resolveCanonicalNodeState } from './canonical-node-state';
@@ -1016,8 +1016,9 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
 
   async createMandate(dto: CreateMandateDto, ctx: RequestContext) {
     requireAuthorityAdmin(ctx);
-    await this.ensureFoundation(ctx);
     const scopeId = normalizeScope(dto.scopeId);
+    if (!scopeId) throw new BadRequestException('UNKNOWN_AUTHORITY_SCOPE');
+    await this.ensureFoundation(ctx);
     const [scope, agent] = await Promise.all([
       this.prisma.authorityScopePolicy.findUnique({ where: { companyId_scopeId: { companyId: ctx.companyId, scopeId } } }),
       this.prisma.premiumNetworkRegistryEntry.findUnique({ where: { companyId_canonicalId: { companyId: ctx.companyId, canonicalId: dto.agentId } } }),
@@ -1214,7 +1215,7 @@ export class AuthorityControlPlaneService implements OnApplicationBootstrap, OnA
       if (!decision) throw new BadRequestException('APPROVED_DECISION_NOT_FOUND');
     }
     const providerBindings = await tx.authorityProviderBinding.findMany({ where: { companyId: ctx.companyId, agentId: mandate.agentId, providerId: dto.providerId, status: 'ALLOWED' } });
-    const provider = providerBindings.find((binding) => normalizeScope(mandate.scopeId) === normalizeScope(binding.scopeId) || normalizeScope(mandate.scopeId).startsWith(`${normalizeScope(binding.scopeId)}.`));
+    const provider = providerBindings.find((binding) => scopeContains(binding.scopeId, mandate.scopeId));
     if (!provider) throw new ForbiddenException('PROVIDER_NOT_BOUND_TO_MANDATE_SCOPE');
     const active = await tx.authorityLease.findMany({ where: { companyId: ctx.companyId, state: { in: ACTIVE_LEASE_STATES }, expiresAt: { gt: new Date() } } });
     const candidate = { scopeId: mandate.scopeId, mode: mandate.mode, writeSet: stringArray(mandate.writeSet), resourceSelectors: selectorArray(mandate.resourceSelectors) };
