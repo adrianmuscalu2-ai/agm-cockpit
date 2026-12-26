@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 const workflow = (await readFile(new URL('../.github/workflows/production-release.yml', import.meta.url), 'utf8'))
   .replace(/\r\n/g, '\n');
 
+assert.match(workflow, /group: \$\{\{ \(github\.event_name == 'schedule' \|\| inputs\.credential_maintenance_only == true\) && 'agm-production-credential-maintenance' \|\| 'agm-production-release' \}\}/);
+
 function job(id) {
   const marker = `  ${id}:\n`;
   const start = workflow.indexOf(marker);
@@ -84,6 +86,7 @@ assert.doesNotMatch(browser, /FINAL_PRODUCTION_PASS=PASS/);
 
 console.log(JSON.stringify({
   status: 'PASS',
+  maintenanceSchedulingIsolated: true,
   phases: ['deploy', 'deployment-health', 'post-deploy-certification', 'production-agent-runtime-browser'],
   deploymentTruthSeparated: true,
   browserRunsAfterCertificationFailure: true,
