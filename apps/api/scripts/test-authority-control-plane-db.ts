@@ -24,6 +24,15 @@ async function main() {
     assert(lease.epoch === lease.fencingToken, 'epoch and fencing token are issued persistently');
     await service.validateWrite({ leaseId: lease.id, epoch: lease.epoch, fencingToken: lease.fencingToken, command: 'recovery.runbook.execute', scopeId: 'premium.recovery' }, ctx);
 
+    const requested = { leaseId: lease.id, epoch: lease.epoch, fencingToken: lease.fencingToken, command: 'recovery.runbook.execute' };
+    await service.validateWrite({ ...requested, scopeId: 'premium.recovery.telemetry' }, ctx);
+    let siblingRejected = false;
+    try {
+      await service.validateWrite({ ...requested, scopeId: 'premium.recoveryOther' }, ctx);
+    } catch (error) {
+      siblingRejected = error instanceof Error && error.message === 'DOMAIN_BOUNDARY_VIOLATION';
+    }
+    assert(siblingRejected, 'unrelated adjacent scope is rejected');
     let staleRejected = false;
     try { await service.validateWrite({ leaseId: lease.id, epoch: lease.epoch - 1, fencingToken: lease.fencingToken - 1, command: 'recovery.runbook.execute', scopeId: 'premium.recovery' }, ctx); } catch { staleRejected = true; }
     assert(staleRejected, 'stale fencing response is rejected');
@@ -39,8 +48,18 @@ async function main() {
     assert(activeInScope === 1, 'one scope has one active executive authority');
 
     const runbook = await prisma.recoveryRunbook.findFirstOrThrow({ where: { companyId: company.id, runbookKey: 'premium.telemetry.refresh', status: 'APPROVED' } });
-    const recovery = await service.executeRecovery({ executionKey: `${runId}-recovery`, runbookId: runbook.id, mandateId: parentMandate.id, decisionId: parentDecision.id, authorityLeaseId: handoff.id, fencingToken: handoff.fencingToken, actions: ['telemetry.refresh'] }, ctx);
-    assert(recovery.status === 'COMPLETED', 'Recovery Executor executes only an approved runbook');
+    const recoveryInput = { executionKey: `${runId}-recovery`, runbookId: runbook.id, mandateId: parentMandate.id, decisionId: parentDecision.id, authorityLeaseId: handoff.id, fencingToken: handoff.fencingToken, actions: ['telemetry.refresh'] };
+    const [recovery, retry] = await Promise.all([
+      service.executeRecovery(recoveryInput, ctx),
+      service.executeRecovery(recoveryInput, ctx),
+    ]);
+    assert(recovery.status === 'COMPLETED' && recovery.id === retry.id, 'concurrent recovery returned the same completed execution');
+    const persistedCount = await prisma.recoveryExecution.count({ where: { companyId: company.id, executionKey: recoveryInput.executionKey } });
+    assert(persistedCount === 1, 'one persisted execution for concurrent requests');
+    const completedEvents = await prisma.authorityAuditJournal.count({ where: {
+      companyId: company.id, eventType: 'RECOVERY_RUNBOOK_COMPLETED', safeMetadata: { path: ['executionKey'], equals: recoveryInput.executionKey },
+    } });
+    assert(completedEvents === 1, 'one completion journal entry for concurrent requests');
     let improvisationRejected = false;
     try { await service.executeRecovery({ executionKey: `${runId}-improvised`, runbookId: runbook.id, mandateId: parentMandate.id, decisionId: parentDecision.id, authorityLeaseId: handoff.id, fencingToken: handoff.fencingToken, actions: ['architecture.redesign'] }, ctx); } catch { improvisationRejected = true; }
     assert(improvisationRejected, 'Recovery Executor rejects improvised actions');
@@ -53,7 +72,7 @@ async function main() {
     assert(guardianAfter === guardianBefore, 'Guardian is unaffected by executive failover');
     const journal = await prisma.authorityAuditJournal.findMany({ where: { companyId: company.id, safeMetadata: { path: ['reason'], equals: 'runtime failover proof' } } });
     assert(journal.length >= 2, 'revocation and handoff are auditable');
-    console.log(JSON.stringify({ verdict: 'PASS', runId, persistedRegistryNodes: initial.nodes.length, epoch: lease.epoch, handoffEpoch: handoff.epoch, staleRejected, collisionRejected, recoveryBounded: improvisationRejected, guardianUnaffected: guardianAfter === guardianBefore, activeAuthorityAfterRevocation: await prisma.authorityLease.count({ where: { companyId: company.id, state: { in: ['AUTHORIZED', 'ACTIVE', 'DRAINING'] }, expiresAt: { gt: new Date() } } }) }, null, 2));
+    console.log(JSON.stringify({ verdict: 'PASS', runId, persistedCount, completedEvents, siblingRejected, persistedRegistryNodes: initial.nodes.length, epoch: lease.epoch, handoffEpoch: handoff.epoch, staleRejected, collisionRejected, recoveryBounded: improvisationRejected, guardianUnaffected: guardianAfter === guardianBefore, activeAuthorityAfterRevocation: await prisma.authorityLease.count({ where: { companyId: company.id, state: { in: ['AUTHORIZED', 'ACTIVE', 'DRAINING'] }, expiresAt: { gt: new Date() } } }) }, null, 2));
   } finally {
     await prisma.$disconnect();
   }
