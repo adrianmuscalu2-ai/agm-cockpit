@@ -25,8 +25,9 @@ function fixture() {
     recoveryExecution: { findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn(({data}) => ({...data, id: 'fixture'})), update: jest.fn(({data}) => ({...data, ...input, requestedActions: input.actions})) },
     componentHeartbeat: { findMany: jest.fn().mockResolvedValue([{...row, lastSeenAt: new Date(row.observedAt)}]) },
-    $executeRaw: jest.fn(), $transaction: jest.fn((fn) => fn(db)),
+    $executeRaw: jest.fn(), $transaction: jest.fn(),
   };
+  db.$transaction.mockImplementation((fn: (tx: typeof db) => unknown) => fn(db));
   const service = new AuthorityControlPlaneService(db as never, {} as never, {} as never, {} as never);
   const probe = jest.fn().mockResolvedValue([row]);
   Object.assign(service, {recordRuntimeCapabilityProbes: probe});
