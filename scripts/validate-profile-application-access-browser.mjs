@@ -37,7 +37,7 @@ async function startTarget() {
     cwd: path.join(root, 'apps', 'web'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   target = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     try { if ((await fetch(target)).status === 200) return; } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
@@ -71,8 +71,10 @@ try {
   const response = await page.goto(`${target}/profile`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   check('Target Page Status', response?.status() === 200, `${target}/profile HTTP ${response?.status()}`);
   const legal = page.locator('#acceptLegalNotice:visible');
-  if (await legal.count()) await legal.click();
+
   await page.locator('.application-access-section').waitFor({ state: 'visible' });
+  if (await legal.isVisible()) await legal.click();
+  await page.locator('.legal-acceptance-overlay').waitFor({ state: 'hidden' });
   check('profile-navigation', await page.locator('.profile-panel').count() === 1, 'Profile route rendered');
   check('application-list', await page.locator('.application-access-card').count() === 3, 'Three fixtures rendered without duplicates');
   check('deny-by-default-ui', !(await page.locator('[data-app-enabled="com.example.notes"]').isChecked()), 'New general app remains OFF');
